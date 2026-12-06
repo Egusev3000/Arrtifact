@@ -157,10 +157,15 @@ public static class PrototypeBootstrap
     private static void EnsureNetworkUI(NetworkManager networkManager)
     {
         if (networkManager == null) return;
-        if (networkManager.GetComponent<NetworkUI>() == null)
+
+        NetworkUI networkUI = networkManager.GetComponent<NetworkUI>();
+        if (networkUI == null)
         {
-            networkManager.gameObject.AddComponent<NetworkUI>();
+            networkUI = networkManager.gameObject.AddComponent<NetworkUI>();
         }
+
+        // Поддерживаем автозапуск: Arrtifact.exe -host | -server | -client -ip ... -port ...
+        networkUI.ApplyCommandLine();
     }
 
     public static void EnsureCamera()
