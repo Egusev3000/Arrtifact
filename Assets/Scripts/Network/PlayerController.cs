@@ -66,7 +66,25 @@ public class PlayerController : NetworkBehaviour
             }
         }
 
+
         CurrentHealth.OnValueChanged += OnHealthChanged;
+    }
+
+    [ServerRpc]
+    public void DropItemServerRpc(Vector3 dropPos, string itemName, string description, int count, Color color)
+    {
+        WorldItem.SpawnInWorld(dropPos, itemName, description, count, color);
+    }
+
+    [ClientRpc]
+    public void GiveItemClientRpc(string itemName, string description, int count, Color color, ClientRpcParams rpcParams = default)
+    {
+        if (!IsOwner) return;
+        PlayerInventory inv = GetComponent<PlayerInventory>();
+        if (inv != null)
+        {
+            inv.AddItem(itemName, description, count, color);
+        }
     }
 
     public override void OnNetworkDespawn()

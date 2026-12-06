@@ -19,6 +19,8 @@ public class NetworkUI : MonoBehaviour
 
     private readonly List<HostAddress> hostAddresses = new List<HostAddress>();
     private bool wasListening;
+    private bool showSettings;
+
     private float nextAddressRefreshTime;
 
     private NetworkManager subscribedManager;
@@ -87,9 +89,11 @@ public class NetworkUI : MonoBehaviour
         Texture2D screenBg = listening ? pauseOverlayTex : backdropTex;
         GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), screenBg);
 
-        if (!listening) DrawMainMenu();
+        if (showSettings) DrawSettingsMenu();
+        else if (!listening) DrawMainMenu();
         else DrawSessionMenu(nm);
     }
+
     private void DrawMainMenu()
     {
         GUILayout.BeginArea(new Rect(0f, 0f, Screen.width, Screen.height));
@@ -128,7 +132,14 @@ public class NetworkUI : MonoBehaviour
         GUILayout.Label($"Сборка: {GetBuildId()}", hintStyle);
         GUILayout.Space(10f);
 
+        if (GUILayout.Button("Настройки", buttonStyle, GUILayout.Height(30f)))
+        {
+            showSettings = true;
+        }
+        GUILayout.Space(4f);
+
         if (GUILayout.Button("Выйти из игры", buttonStyle, GUILayout.Height(30f))) QuitGame();
+
         GUILayout.EndVertical();
 
         if (Event.current.type == EventType.Repaint)
@@ -189,6 +200,13 @@ public class NetworkUI : MonoBehaviour
             GUILayout.Space(4f);
         }
 
+        if (GUILayout.Button("Настройки", buttonStyle, GUILayout.Height(32f)))
+        {
+            showSettings = true;
+        }
+        GUILayout.Space(4f);
+
+
         if (GUILayout.Button("Отключиться (в главное меню)", buttonStyle, GUILayout.Height(32f)))
         {
             lastConnectionError = null;
@@ -204,6 +222,87 @@ public class NetworkUI : MonoBehaviour
         GUILayout.FlexibleSpace();
         GUILayout.EndArea();
     }
+    private void DrawSettingsMenu()
+    {
+        GUILayout.BeginArea(new Rect(0f, 0f, Screen.width, Screen.height));
+        GUILayout.FlexibleSpace();
+        GUILayout.BeginHorizontal();
+        GUILayout.FlexibleSpace();
+
+        GUILayout.BeginVertical(windowStyle, GUILayout.Width(440f));
+        GUILayout.Label("НАСТРОЙКИ", titleStyle);
+        GUILayout.Space(12f);
+
+        // 1. Выбор частоты кадров (30 / 60 / 120 / Без лимита)
+        GUILayout.Label("Частота кадров (FPS):");
+        GUILayout.BeginHorizontal();
+        for (int i = 0; i < GameSettings.FpsOptions.Length; i++)
+        {
+            int fps = GameSettings.FpsOptions[i];
+            bool selected = GameSettings.TargetFps == fps;
+            string label = selected ? $"[ {GameSettings.FpsLabels[i]} ]" : GameSettings.FpsLabels[i];
+
+            if (GUILayout.Button(label, buttonStyle, GUILayout.Height(28f)))
+            {
+                GameSettings.SetTargetFps(fps);
+            }
+        }
+        GUILayout.EndHorizontal();
+        GUILayout.Space(10f);
+
+        // 2. Громкость звука
+        GUILayout.Label($"Громкость звука: {Mathf.RoundToInt(GameSettings.MasterVolume * 100f)}%");
+        float newVolume = GUILayout.HorizontalSlider(GameSettings.MasterVolume, 0f, 1f);
+        if (!Mathf.Approximately(newVolume, GameSettings.MasterVolume))
+        {
+            GameSettings.SetMasterVolume(newVolume);
+        }
+        GUILayout.Space(10f);
+
+        // 3. Чувствительность мыши
+        GUILayout.Label($"Чувствительность мыши: {GameSettings.MouseSensitivity:F2}");
+        float newSens = GUILayout.HorizontalSlider(GameSettings.MouseSensitivity, 0.05f, 0.6f);
+        if (!Mathf.Approximately(newSens, GameSettings.MouseSensitivity))
+        {
+            GameSettings.SetMouseSensitivity(newSens);
+        }
+        GUILayout.Space(10f);
+
+        // 4. Поле зрения (FOV)
+        GUILayout.Label($"Поле зрения (FOV): {Mathf.RoundToInt(GameSettings.FieldOfView)}°");
+        float newFov = GUILayout.HorizontalSlider(GameSettings.FieldOfView, 60f, 110f);
+        if (!Mathf.Approximately(newFov, GameSettings.FieldOfView))
+        {
+            GameSettings.SetFieldOfView(newFov);
+        }
+        GUILayout.Space(10f);
+
+        // 5. Полноэкранный режим
+        string fsLabel = GameSettings.Fullscreen ? "Экран: Полноэкранный" : "Экран: В окне";
+        if (GUILayout.Button(fsLabel, buttonStyle, GUILayout.Height(28f)))
+        {
+            GameSettings.SetFullscreen(!GameSettings.Fullscreen);
+        }
+
+        GUILayout.Space(14f);
+
+        if (GUILayout.Button("Сохранить и назад", buttonStyle, GUILayout.Height(34f)))
+        {
+            GameSettings.Save();
+            showSettings = false;
+        }
+
+        GUILayout.EndVertical();
+
+        if (Event.current.type == EventType.Repaint)
+            UpdatePointerHover(GUILayoutUtility.GetLastRect());
+
+        GUILayout.FlexibleSpace();
+        GUILayout.EndHorizontal();
+        GUILayout.FlexibleSpace();
+        GUILayout.EndArea();
+    }
+
     private void UpdatePointerHover(Rect rect)
     {
         Vector2 screenPos = Mouse.current != null ? Mouse.current.position.ReadValue() : (Vector2)Input.mousePosition;

@@ -36,7 +36,7 @@ public class PlayerCamera : MonoBehaviour
     private float yaw;
     private float pitch;
     private bool cursorLocked;
-    private bool isFirstPerson;
+    private bool isFirstPerson = true;
 
     private static readonly Vector3 OverviewPosition = new Vector3(0f, 14f, -14f);
     private static readonly Quaternion OverviewRotation = Quaternion.Euler(45f, 0f, 0f);
@@ -50,20 +50,30 @@ public class PlayerCamera : MonoBehaviour
 
     private void Awake()
     {
-        pitch = defaultPitch;
+        pitch = isFirstPerson ? 0f : defaultPitch;
         yaw = 0f;
     }
+
 
     private void Start()
     {
         SetCursorLocked(false);
+        GameSettings.ApplyCameraSettings();
     }
+
 
     private void OnDisable()
     {
         SetCursorLocked(false);
         SetTargetVisualsVisible(true);
     }
+
+    public void OnInventoryClosed()
+    {
+        IsInventoryOpen = false;
+        SetCursorLocked(true);
+    }
+
 
     private void LateUpdate()
     {
@@ -102,6 +112,20 @@ public class PlayerCamera : MonoBehaviour
 
         HandleShortcuts();
 
+        if (cursorLocked && !IsInventoryOpen)
+        {
+            if (Application.isFocused && Cursor.lockState != CursorLockMode.Locked)
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+            }
+            if (Cursor.visible)
+            {
+                Cursor.visible = false;
+            }
+
+            HandleLook();
+        }
+
 
         if (cursorLocked && !IsInventoryOpen)
         {
@@ -121,13 +145,21 @@ public class PlayerCamera : MonoBehaviour
             {
                 if (IsInventoryOpen)
                 {
-                    IsInventoryOpen = false;
-                    SetCursorLocked(true);
+                    if (target != null && target.TryGetComponent(out PlayerInventory inv))
+                    {
+                        inv.SetOpen(false);
+                    }
+                    else
+                    {
+                        OnInventoryClosed();
+                    }
                     return;
                 }
 
                 SetCursorLocked(!cursorLocked);
             }
+
+
 
             if (keyboard.f5Key.wasPressedThisFrame && !IsInventoryOpen)
             {
@@ -172,8 +204,9 @@ public class PlayerCamera : MonoBehaviour
         if (mouse == null) return;
 
         Vector2 delta = mouse.delta.ReadValue();
-        yaw += delta.x * mouseSensitivity;
-        pitch -= delta.y * mouseSensitivity;
+        float sens = GameSettings.MouseSensitivity;
+        yaw += delta.x * sens;
+        pitch -= delta.y * sens;
 
         if (isFirstPerson)
         {

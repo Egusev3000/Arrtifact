@@ -1,9 +1,6 @@
 ﻿using UnityEngine;
 using UnityEngine.InputSystem;
 
-/// <summary>
-/// Прототип инвентаря игрока (открывается/закрывается на клавишу E).
-/// </summary>
 public class PlayerInventory : MonoBehaviour
 {
     public const int SlotCount = 12;
@@ -29,9 +26,8 @@ public class PlayerInventory : MonoBehaviour
 
     public bool IsOpen => isOpen;
 
-    private void Awake()
+    private void Start()
     {
-        // Стартовые тестовые предметы для проверки прототипа
         AddItem("Аптечка", "Восстанавливает 35 HP при использовании.", 2, new Color(0.25f, 0.8f, 0.4f));
         AddItem("Энергетик", "Мгновенно восстанавливает 50 стамины.", 3, new Color(0.25f, 0.65f, 0.95f));
         AddItem("Артефакт #1", "Неизвестный фрагмент древнего механизма.", 1, new Color(0.95f, 0.75f, 0.2f));
@@ -55,7 +51,6 @@ public class PlayerInventory : MonoBehaviour
         Keyboard keyboard = Keyboard.current;
         if (keyboard != null && keyboard.eKey.wasPressedThisFrame)
         {
-            // Открываем инвентарь только из игры (когда курсор захвачен) или закрываем уже открытый
             if (isOpen || Cursor.lockState == CursorLockMode.Locked)
             {
                 SetOpen(!isOpen);
@@ -65,9 +60,9 @@ public class PlayerInventory : MonoBehaviour
         if (isOpen && !PlayerCamera.IsInventoryOpen)
         {
             isOpen = false;
+            selectedSlot = -1;
         }
     }
-
 
     public void SetOpen(bool open)
     {
@@ -81,15 +76,21 @@ public class PlayerInventory : MonoBehaviour
         }
         else
         {
-            Cursor.lockState = CursorLockMode.Locked;
-            Cursor.visible = false;
             selectedSlot = -1;
+            PlayerCamera cam = Camera.main != null ? Camera.main.GetComponent<PlayerCamera>() : null;
+            if (cam != null)
+            {
+                cam.OnInventoryClosed();
+            }
+            else
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
         }
     }
-
     public bool AddItem(string itemName, string description, int count, Color color)
     {
-        // Сначала ищем существующий стак
         for (int i = 0; i < SlotCount; i++)
         {
             if (!slots[i].IsEmpty && slots[i].Name == itemName)
@@ -99,7 +100,6 @@ public class PlayerInventory : MonoBehaviour
             }
         }
 
-        // Иначе кладём в первый свободный слот
         for (int i = 0; i < SlotCount; i++)
         {
             if (slots[i].IsEmpty)
@@ -116,6 +116,59 @@ public class PlayerInventory : MonoBehaviour
         }
 
         return false;
+    }
+
+    public void RequestPickupItem(WorldItem item)
+    {
+        PlayerController player = GetComponent<PlayerController>();
+        if (player == null || !player.IsOwner || item == null || !item.IsSpawned) return;
+        item.CollectServerRpc(player.OwnerClientId);
+    }
+
+    private void UseItem(int index)
+    {
+        InventoryItem item = slots[index];
+        if (item.IsEmpty) return;
+
+        PlayerController player = GetComponent<PlayerController>();
+        if (player == null) return;
+
+        if (item.Name == "Аптечка")
+        {
+            player.RequestHealServerRpc(35f);
+            ConsumeOne(index);
+        }
+        else if (item.Name == "Энергетик")
+        {
+            player.RestoreStamina(50f);
+            ConsumeOne(index);
+        }
+    }
+
+    private void DropOne(int index)
+    {
+        InventoryItem item = slots[index];
+        if (item.IsEmpty) return;
+
+        PlayerController player = GetComponent<PlayerController>();
+        if (player != null)
+        {
+            Vector3 dropPos = transform.position + transform.forward * 1.5f;
+            dropPos.y = 0.35f;
+
+            player.DropItemServerRpc(dropPos, item.Name, item.Description, 1, item.IconColor);
+            ConsumeOne(index);
+        }
+    }
+
+    private void ConsumeOne(int index)
+    {
+        slots[index].Count--;
+        if (slots[index].Count <= 0)
+        {
+            slots[index] = default;
+            selectedSlot = -1;
+        }
     }
     private void OnGUI()
     {
@@ -137,8 +190,7 @@ public class PlayerInventory : MonoBehaviour
             GUILayout.BeginHorizontal();
             for (int c = 0; c < Columns; c++)
             {
-                int index = r * Columns + c;
-                DrawSlot(index);
+                DrawSlot(r * Columns + c);
             }
             GUILayout.EndHorizontal();
             GUILayout.Space(4f);
@@ -166,7 +218,6 @@ public class PlayerInventory : MonoBehaviour
             selectedSlot = (selectedSlot == index) ? -1 : index;
         }
 
-        // Цветная метка предмета в углу слота
         if (!item.IsEmpty && Event.current.type == EventType.Repaint)
         {
             Rect r = GUILayoutUtility.GetLastRect();
@@ -191,46 +242,9 @@ public class PlayerInventory : MonoBehaviour
         GUILayout.Space(6f);
 
         GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Использовать", btnStyle, GUILayout.Height(28f)))
-        {
-            UseItem(selectedSlot);
-        }
-        if (GUILayout.Button("Выбросить 1", btnStyle, GUILayout.Height(28f)))
-        {
-            ConsumeOne(selectedSlot);
-        }
+        if (GUILayout.Button("Использовать", btnStyle, GUILayout.Height(28f))) UseItem(selectedSlot);
+        if (GUILayout.Button("Выбросить 1", btnStyle, GUILayout.Height(28f))) DropOne(selectedSlot);
         GUILayout.EndHorizontal();
-    }
-
-    private void UseItem(int index)
-    {
-        InventoryItem item = slots[index];
-        if (item.IsEmpty) return;
-
-        PlayerController player = GetComponent<PlayerController>();
-        if (player != null)
-        {
-            if (item.Name == "Аптечка")
-            {
-                player.RequestHealServerRpc(35f);
-                ConsumeOne(index);
-            }
-            else if (item.Name == "Энергетик")
-            {
-                player.RestoreStamina(50f);
-                ConsumeOne(index);
-            }
-        }
-    }
-
-    private void ConsumeOne(int index)
-    {
-        slots[index].Count--;
-        if (slots[index].Count <= 0)
-        {
-            slots[index] = default;
-            selectedSlot = -1;
-        }
     }
 
     private void EnsureStyles()
@@ -248,8 +262,16 @@ public class PlayerInventory : MonoBehaviour
         selectedSlotStyle = new GUIStyle(slotStyle) { normal = { background = slotSelectedTex, textColor = Color.white } };
         countStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, normal = { textColor = Color.white } };
         descStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true, normal = { textColor = new Color(0.75f, 0.78f, 0.84f) } };
-        btnStyle = new GUIStyle(GUI.skin.button) { fontSize = 12, fontStyle = FontStyle.Bold, normal = { background = btnTex, textColor = Color.white } };
+        btnStyle = new GUIStyle(GUI.skin.button) { fontSize = 12, fontStyle = FontStyle.Bold, normal = { background = btnNormalOrHover(), textColor = Color.white } };
     }
 
-    private static Texture2D MakeTex(Color c) { Texture2D t = new Texture2D(1, 1); t.SetPixel(0, 0, c); t.Apply(); return t; }
+    private Texture2D btnNormalOrHover() => btnTex;
+
+    private static Texture2D MakeTex(Color c)
+    {
+        Texture2D t = new Texture2D(1, 1);
+        t.SetPixel(0, 0, c);
+        t.Apply();
+        return t;
+    }
 }
