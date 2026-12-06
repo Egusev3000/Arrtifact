@@ -5,12 +5,8 @@ using System.Net.Sockets;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
-/// <summary>
-/// UI для запуска Host / Client / Server и ввода IP-адреса.
-/// При запуске сервера показывает локальные IPv4-адреса, чтобы было удобно
-/// подключаться через Tailscale, Radmin VPN или локальную сеть.
-/// </summary>
 public class NetworkUI : MonoBehaviour
 {
     private const float ConnectWarningSeconds = 20f;
@@ -18,9 +14,8 @@ public class NetworkUI : MonoBehaviour
     [SerializeField] private string ipAddress = "127.0.0.1";
     [SerializeField] private string portText = "7777";
 
-    private GUIStyle titleStyle;
-    private GUIStyle hintStyle;
-    private GUIStyle errorStyle;
+    private GUIStyle windowStyle, titleStyle, subtitleStyle, hintStyle, errorStyle, buttonStyle, inputStyle;
+    private Texture2D backdropTex, pauseOverlayTex, bgTex, btnNormalTex, btnHoverTex;
 
     private readonly List<HostAddress> hostAddresses = new List<HostAddress>();
     private bool wasListening;
@@ -31,12 +26,7 @@ public class NetworkUI : MonoBehaviour
     private float clientConnectStartTime;
     private string lastConnectionError;
 
-    private enum AddressKind
-    {
-        Lan,
-        Radmin,
-        Tailscale
-    }
+    private enum AddressKind { Lan, Radmin, Tailscale }
 
     private struct HostAddress
     {
@@ -45,32 +35,38 @@ public class NetworkUI : MonoBehaviour
         public AddressKind Kind;
     }
 
-    private void OnEnable()
-    {
-        Subscribe(NetworkManager.Singleton);
-    }
+    private void OnEnable() => Subscribe(NetworkManager.Singleton);
 
     private void OnDisable()
     {
         Unsubscribe();
+        PlayerCamera.IsPointerOverIMGUI = false;
     }
 
     private void OnDestroy()
     {
         Unsubscribe();
+        PlayerCamera.IsPointerOverIMGUI = false;
+        if (backdropTex != null) Destroy(backdropTex);
+        if (pauseOverlayTex != null) Destroy(pauseOverlayTex);
+        if (bgTex != null) Destroy(bgTex);
+        if (btnNormalTex != null) Destroy(btnNormalTex);
+        if (btnHoverTex != null) Destroy(btnHoverTex);
     }
 
     private void OnGUI()
     {
-        // Layout-контекст может быть недоступен до инициализации NetworkManager,
-        // проверяем наличие синглтона, чтобы не открывать layout-группы без закрытия.
-        NetworkManager networkManager = NetworkManager.Singleton;
-        if (networkManager == null) return;
+        NetworkManager nm = NetworkManager.Singleton;
+        if (nm == null)
+        {
+            PlayerCamera.IsPointerOverIMGUI = false;
+            return;
+        }
 
-        Subscribe(networkManager);
+        Subscribe(nm);
         EnsureStyles();
 
-        bool listening = networkManager.IsListening;
+        bool listening = nm.IsListening;
         if (listening && (!wasListening || Time.unscaledTime >= nextAddressRefreshTime))
         {
             RefreshHostAddresses();
@@ -78,198 +74,192 @@ public class NetworkUI : MonoBehaviour
         }
 
         wasListening = listening;
+        UpdateConnectionState(nm, listening);
 
-        UpdateConnectionState(networkManager, listening);
-
-        float height;
-        if (!listening)
+        if (listening && (Cursor.lockState == CursorLockMode.Locked || PlayerCamera.IsInventoryOpen))
         {
-            height = 360f;
-        }
-        else if (networkManager.IsServer)
-        {
-            height = 340f + Mathf.Min(hostAddresses.Count, 6) * 24f;
-        }
-        else
-        {
-            height = 240f;
+            PlayerCamera.IsPointerOverIMGUI = false;
+            return;
         }
 
-        GUILayout.BeginArea(new Rect(12f, 12f, 440f, height), GUI.skin.box);
-        GUILayout.Label("Arrtifact — Multiplayer", titleStyle);
-        GUILayout.Space(4f);
 
-        if (!listening)
-        {
-            DrawMenu(networkManager);
-        }
-        else
-        {
-            DrawSession(networkManager);
-        }
+        // Фон на весь экран: полностью скрывает сцену в главном меню и слегка затемняет в паузе
+        Texture2D screenBg = listening ? pauseOverlayTex : backdropTex;
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), screenBg);
 
-        GUILayout.EndArea();
+        if (!listening) DrawMainMenu();
+        else DrawSessionMenu(nm);
     }
-
-    private void DrawMenu(NetworkManager networkManager)
+    private void DrawMainMenu()
     {
+        GUILayout.BeginArea(new Rect(0f, 0f, Screen.width, Screen.height));
+        GUILayout.FlexibleSpace();
+        GUILayout.BeginHorizontal();
+        GUILayout.FlexibleSpace();
+
+        GUILayout.BeginVertical(windowStyle, GUILayout.Width(440f));
+        GUILayout.Space(6f);
+        GUILayout.Label("ARRTIFACT", titleStyle);
+        GUILayout.Label("Multiplayer Prototype", subtitleStyle);
+        GUILayout.Space(14f);
+
         GUILayout.Label("IP сервера (для подключения):");
-        ipAddress = GUILayout.TextField(ipAddress, 64, GUILayout.Width(400f));
+        ipAddress = GUILayout.TextField(ipAddress, 64, inputStyle, GUILayout.Height(28f));
+        GUILayout.Space(6f);
 
         GUILayout.Label("Порт:");
-        portText = GUILayout.TextField(portText, 6, GUILayout.Width(90f));
-
-        GUILayout.Space(6f);
+        portText = GUILayout.TextField(portText, 6, inputStyle, GUILayout.Width(100f), GUILayout.Height(28f));
+        GUILayout.Space(12f);
 
         if (!string.IsNullOrEmpty(lastConnectionError))
         {
             GUILayout.Label(lastConnectionError, errorStyle);
+            GUILayout.Space(6f);
         }
 
-        if (GUILayout.Button("Host (сервер + игрок)")) StartHost();
-        if (GUILayout.Button("Client (подключиться)")) StartClient();
-        if (GUILayout.Button("Server (без игрока)")) StartServer();
-
+        if (GUILayout.Button("Host (сервер + игрок)", buttonStyle, GUILayout.Height(34f))) StartHost();
         GUILayout.Space(4f);
+        if (GUILayout.Button("Client (подключиться)", buttonStyle, GUILayout.Height(34f))) StartClient();
+        GUILayout.Space(4f);
+        if (GUILayout.Button("Server (без игрока)", buttonStyle, GUILayout.Height(34f))) StartServer();
+
+        GUILayout.Space(12f);
         GUILayout.Label("Tailscale: адрес хоста 100.x • Radmin VPN: 26.x", hintStyle);
         GUILayout.Label($"Сборка: {GetBuildId()}", hintStyle);
+        GUILayout.Space(10f);
+
+        if (GUILayout.Button("Выйти из игры", buttonStyle, GUILayout.Height(30f))) QuitGame();
+        GUILayout.EndVertical();
+
+        if (Event.current.type == EventType.Repaint)
+            UpdatePointerHover(GUILayoutUtility.GetLastRect());
+
+        GUILayout.FlexibleSpace();
+        GUILayout.EndHorizontal();
+        GUILayout.FlexibleSpace();
+        GUILayout.EndArea();
     }
 
-    private void DrawSession(NetworkManager networkManager)
+    private void DrawSessionMenu(NetworkManager nm)
     {
-        string mode = networkManager.IsHost ? "Host" : networkManager.IsServer ? "Server" : "Client";
-        GUILayout.Label($"Режим: {mode}");
+        GUILayout.BeginArea(new Rect(0f, 0f, Screen.width, Screen.height));
+        GUILayout.FlexibleSpace();
+        GUILayout.BeginHorizontal();
+        GUILayout.FlexibleSpace();
 
-        if (networkManager.IsClient && !networkManager.IsServer)
+        GUILayout.BeginVertical(windowStyle, GUILayout.Width(450f));
+        string mode = nm.IsHost ? "Host" : nm.IsServer ? "Server" : "Client";
+        GUILayout.Label($"Arrtifact — {mode}", titleStyle);
+        GUILayout.Space(8f);
+
+        if (nm.IsClient && !nm.IsServer)
         {
-            if (networkManager.IsConnectedClient)
-            {
-                GUILayout.Label("Статус: подключено");
-            }
+            if (nm.IsConnectedClient) GUILayout.Label("Статус: подключено");
             else
             {
                 float elapsed = Mathf.Max(0f, Time.unscaledTime - clientConnectStartTime);
                 GUILayout.Label($"Подключение... {elapsed:0} с");
-
                 if (elapsed >= ConnectWarningSeconds)
-                {
-                    GUILayout.Label(
-                        "Долго нет ответа. Проверьте IP хоста (100.x для Tailscale), " +
-                        "Tailscale/Radmin и UDP 7777 в брандмауэре.",
-                        hintStyle);
-                }
+                    GUILayout.Label("Долго нет ответа. Проверьте IP хоста, VPN и порт UDP 7777.", hintStyle);
             }
         }
 
-        if (!string.IsNullOrEmpty(lastConnectionError))
-        {
-            GUILayout.Label(lastConnectionError, errorStyle);
-        }
+        if (!string.IsNullOrEmpty(lastConnectionError)) GUILayout.Label(lastConnectionError, errorStyle);
 
-        if (networkManager.IsServer)
+        if (nm.IsServer)
         {
-            GUILayout.Label($"Клиентов: {networkManager.ConnectedClientsList.Count}");
+            GUILayout.Label($"Клиентов: {nm.ConnectedClientsList.Count}");
             GUILayout.Label($"Порт: {portText}");
             DrawHostAddresses();
-            GUILayout.Label("Разрешите UDP 7777 в брандмауэре Windows (все профили)", hintStyle);
+            GUILayout.Label("Разрешите UDP 7777 в брандмауэре Windows", hintStyle);
         }
 
-        GUILayout.Label("WASD — движение, мышь — камера", hintStyle);
-        GUILayout.Label("Колесо — зум, Esc — курсор, ЛКМ — камера", hintStyle);
+        GUILayout.Space(8f);
+        GUILayout.Label("WASD — движение, мышь — камера, F5 — вид (1/3 лицо)", hintStyle);
+        GUILayout.Label("Колесо — зум, Esc — закрыть меню, ЛКМ мимо окна — в игру", hintStyle);
+        GUILayout.Space(12f);
 
-        GUILayout.Space(6f);
+        if (!nm.IsServer || nm.IsHost)
+        {
+            if (GUILayout.Button("Продолжить игру", buttonStyle, GUILayout.Height(32f)))
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+            GUILayout.Space(4f);
+        }
 
-        if (GUILayout.Button("Отключиться"))
+        if (GUILayout.Button("Отключиться (в главное меню)", buttonStyle, GUILayout.Height(32f)))
         {
             lastConnectionError = null;
-            networkManager.Shutdown();
+            nm.Shutdown();
         }
+        GUILayout.EndVertical();
+
+        if (Event.current.type == EventType.Repaint)
+            UpdatePointerHover(GUILayoutUtility.GetLastRect());
+
+        GUILayout.FlexibleSpace();
+        GUILayout.EndHorizontal();
+        GUILayout.FlexibleSpace();
+        GUILayout.EndArea();
+    }
+    private void UpdatePointerHover(Rect rect)
+    {
+        Vector2 screenPos = Mouse.current != null ? Mouse.current.position.ReadValue() : (Vector2)Input.mousePosition;
+        Vector2 guiPos = new Vector2(screenPos.x, Screen.height - screenPos.y);
+        PlayerCamera.IsPointerOverIMGUI = rect.Contains(guiPos);
+    }
+
+    private static void QuitGame()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
     }
 
     public void StartHost()
     {
-        NetworkManager networkManager = NetworkManager.Singleton;
-        if (networkManager == null || networkManager.IsListening) return;
+        NetworkManager nm = NetworkManager.Singleton;
+        if (nm == null || nm.IsListening || !TryGetPort(out ushort port) || !TryGetTransport(nm, out UnityTransport t)) return;
 
-        if (!TryGetPort(out ushort port)) return;
-        if (!TryGetTransport(networkManager, out UnityTransport transport)) return;
-
-        PrepareTransport(transport);
-
-        // Слушаем на всех интерфейсах, чтобы к хосту можно было
-        // подключиться по Tailscale, Radmin VPN или локальной сети.
-        transport.SetConnectionData("127.0.0.1", port, "0.0.0.0");
-
+        PrepareTransport(t);
+        t.SetConnectionData("127.0.0.1", port, "0.0.0.0");
         ResetConnectionState();
 
-        if (!networkManager.StartHost())
-        {
-            lastConnectionError = "Не удалось запустить Host. Проверьте, что порт свободен.";
-            Debug.LogError($"[Arrtifact] {lastConnectionError}");
-        }
-        else
-        {
-            Debug.Log($"[Arrtifact] Запущен Host, порт {port}.");
-        }
+        if (!nm.StartHost()) lastConnectionError = "Не удалось запустить Host. Проверьте порт.";
     }
 
     public void StartClient()
     {
-        NetworkManager networkManager = NetworkManager.Singleton;
-        if (networkManager == null || networkManager.IsListening) return;
+        NetworkManager nm = NetworkManager.Singleton;
+        if (nm == null || nm.IsListening) return;
 
-        // Разрешаем ввести "100.x.y.z:7777" в одно поле.
         string address = NormalizeAddress(ipAddress);
         if (string.IsNullOrEmpty(address)) address = "127.0.0.1";
+        if (!TryGetPort(out ushort port) || !TryGetTransport(nm, out UnityTransport t)) return;
 
-        if (!TryGetPort(out ushort port)) return;
-        if (!TryGetTransport(networkManager, out UnityTransport transport)) return;
-
-        PrepareTransport(transport);
-        transport.SetConnectionData(address, port);
-
+        PrepareTransport(t);
+        t.SetConnectionData(address, port);
         ResetConnectionState();
 
-        if (!networkManager.StartClient())
-        {
-            lastConnectionError = "Не удалось запустить клиент.";
-            Debug.LogError($"[Arrtifact] {lastConnectionError}");
-        }
-        else
-        {
-            Debug.Log($"[Arrtifact] Клиент подключается к {address}:{port}.");
-        }
+        if (!nm.StartClient()) lastConnectionError = "Не удалось запустить клиент.";
     }
 
     public void StartServer()
     {
-        NetworkManager networkManager = NetworkManager.Singleton;
-        if (networkManager == null || networkManager.IsListening) return;
+        NetworkManager nm = NetworkManager.Singleton;
+        if (nm == null || nm.IsListening || !TryGetPort(out ushort port) || !TryGetTransport(nm, out UnityTransport t)) return;
 
-        if (!TryGetPort(out ushort port)) return;
-        if (!TryGetTransport(networkManager, out UnityTransport transport)) return;
-
-        PrepareTransport(transport);
-        transport.SetConnectionData("127.0.0.1", port, "0.0.0.0");
-
+        PrepareTransport(t);
+        t.SetConnectionData("127.0.0.1", port, "0.0.0.0");
         ResetConnectionState();
 
-        if (!networkManager.StartServer())
-        {
-            lastConnectionError = "Не удалось запустить сервер. Проверьте, что порт свободен.";
-            Debug.LogError($"[Arrtifact] {lastConnectionError}");
-        }
-        else
-        {
-            Debug.Log($"[Arrtifact] Запущен выделенный сервер, порт {port}.");
-        }
+        if (!nm.StartServer()) lastConnectionError = "Не удалось запустить сервер. Проверьте порт.";
     }
 
-    /// <summary>
-    /// Автозапуск из командной строки:
-    /// Arrtifact.exe -host | -server | -client -ip 100.x.y.z -port 7777
-    /// Удобно для выделенного сервера и для проверки соединения без UI.
-    /// </summary>
     public void ApplyCommandLine()
     {
         string[] args = Environment.GetCommandLineArgs();
@@ -278,147 +268,69 @@ public class NetworkUI : MonoBehaviour
         for (int i = 0; i < args.Length; i++)
         {
             string arg = args[i];
-
-            if (Matches(arg, "-host", "--host"))
-            {
-                mode = "host";
-            }
-            else if (Matches(arg, "-client", "--client"))
-            {
-                mode = "client";
-            }
-            else if (Matches(arg, "-server", "--server"))
-            {
-                mode = "server";
-            }
-            else if (TryReadValue(args, ref i, "-ip", "--ip", out string ip))
-            {
-                ipAddress = ip;
-            }
-            else if (TryReadValue(args, ref i, "-port", "--port", out string port))
-            {
-                portText = port;
-            }
+            if (Matches(arg, "-host", "--host")) mode = "host";
+            else if (Matches(arg, "-client", "--client")) mode = "client";
+            else if (Matches(arg, "-server", "--server")) mode = "server";
+            else if (TryReadValue(args, ref i, "-ip", "--ip", out string ip)) ipAddress = ip;
+            else if (TryReadValue(args, ref i, "-port", "--port", out string port)) portText = port;
         }
 
-        if (string.IsNullOrEmpty(mode)) return;
-
-        Debug.Log($"[Arrtifact] Автозапуск: {mode}, адрес {ipAddress}, порт {portText}, сборка {GetBuildId()}");
-
-        if (mode == "host")
-        {
-            StartHost();
-        }
-        else if (mode == "client")
-        {
-            StartClient();
-        }
-        else
-        {
-            StartServer();
-        }
+        if (mode == "host") StartHost();
+        else if (mode == "client") StartClient();
+        else if (mode == "server") StartServer();
     }
+    private static bool Matches(string arg, string s, string l) =>
+        arg.Equals(s, StringComparison.OrdinalIgnoreCase) || arg.Equals(l, StringComparison.OrdinalIgnoreCase);
 
-    private static bool Matches(string arg, string shortName, string longName)
+    private static bool TryReadValue(string[] args, ref int i, string s, string l, out string val)
     {
-        return arg.Equals(shortName, StringComparison.OrdinalIgnoreCase) ||
-               arg.Equals(longName, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool TryReadValue(
-        string[] args, ref int index, string shortName, string longName, out string value)
-    {
-        value = null;
-        string arg = args[index];
-
-        if (Matches(arg, shortName, longName))
+        val = null;
+        string arg = args[i];
+        if (Matches(arg, s, l))
         {
-            if (index + 1 >= args.Length) return false;
-
-            value = args[++index];
+            if (i + 1 >= args.Length) return false;
+            val = args[++i];
             return true;
         }
-
-        string shortPrefix = shortName + "=";
-        if (arg.StartsWith(shortPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            value = arg.Substring(shortPrefix.Length);
-            return true;
-        }
-
-        string longPrefix = longName + "=";
-        if (arg.StartsWith(longPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            value = arg.Substring(longPrefix.Length);
-            return true;
-        }
-
+        if (arg.StartsWith(s + "=", StringComparison.OrdinalIgnoreCase)) { val = arg.Substring(s.Length + 1); return true; }
+        if (arg.StartsWith(l + "=", StringComparison.OrdinalIgnoreCase)) { val = arg.Substring(l.Length + 1); return true; }
         return false;
     }
 
-    private static UnityTransport GetTransport(NetworkManager networkManager)
+    private static bool TryGetTransport(NetworkManager nm, out UnityTransport t)
     {
-        if (networkManager.NetworkConfig != null &&
-            networkManager.NetworkConfig.NetworkTransport is UnityTransport configuredTransport)
+        t = (nm.NetworkConfig?.NetworkTransport as UnityTransport) ?? nm.GetComponent<UnityTransport>();
+        if (t != null)
         {
-            return configuredTransport;
-        }
-
-        return networkManager.GetComponent<UnityTransport>();
-    }
-
-    private static bool TryGetTransport(NetworkManager networkManager, out UnityTransport transport)
-    {
-        transport = GetTransport(networkManager);
-
-        if (transport != null)
-        {
-            // Если транспорт есть, но не прописан в конфиге, исправляем это.
-            if (networkManager.NetworkConfig != null &&
-                networkManager.NetworkConfig.NetworkTransport == null)
-            {
-                networkManager.NetworkConfig.NetworkTransport = transport;
-            }
-
+            if (nm.NetworkConfig != null && nm.NetworkConfig.NetworkTransport == null)
+                nm.NetworkConfig.NetworkTransport = t;
             return true;
         }
-
-        Debug.LogError(
-            "[Arrtifact] Не настроен транспорт. Перезапустите Play — " +
-            "PrototypeBootstrap должен автоматически добавить UnityTransport.");
+        Debug.LogError("[Arrtifact] Не настроен UnityTransport.");
         return false;
     }
 
-    private static void PrepareTransport(UnityTransport transport)
+    private static void PrepareTransport(UnityTransport t)
     {
-        // Стандартные значения рассчитаны на локальную сеть. Через Tailscale
-        // (особенно через DERP-релей) задержка выше, поэтому даём запас.
-        if (transport.HeartbeatTimeoutMS < 1000) transport.HeartbeatTimeoutMS = 1000;
-        if (transport.ConnectTimeoutMS < 1000) transport.ConnectTimeoutMS = 1000;
-        if (transport.DisconnectTimeoutMS < 30000) transport.DisconnectTimeoutMS = 30000;
-
-        if (transport.MaxConnectAttempts <= 0 || transport.MaxConnectAttempts > 30)
-        {
-            transport.MaxConnectAttempts = 30;
-        }
+        if (t.HeartbeatTimeoutMS < 1000) t.HeartbeatTimeoutMS = 1000;
+        if (t.ConnectTimeoutMS < 1000) t.ConnectTimeoutMS = 1000;
+        if (t.DisconnectTimeoutMS < 30000) t.DisconnectTimeoutMS = 30000;
+        if (t.MaxConnectAttempts <= 0 || t.MaxConnectAttempts > 30) t.MaxConnectAttempts = 30;
     }
 
-    private void Subscribe(NetworkManager networkManager)
+    private void Subscribe(NetworkManager nm)
     {
-        if (networkManager == null || networkManager == subscribedManager) return;
-
+        if (nm == null || nm == subscribedManager) return;
         Unsubscribe();
-        subscribedManager = networkManager;
-
-        networkManager.OnClientConnectedCallback += OnClientConnected;
-        networkManager.OnClientDisconnectCallback += OnClientDisconnected;
-        networkManager.OnTransportFailure += OnTransportFailure;
+        subscribedManager = nm;
+        nm.OnClientConnectedCallback += OnClientConnected;
+        nm.OnClientDisconnectCallback += OnClientDisconnected;
+        nm.OnTransportFailure += OnTransportFailure;
     }
 
     private void Unsubscribe()
     {
         if (subscribedManager == null) return;
-
         subscribedManager.OnClientConnectedCallback -= OnClientConnected;
         subscribedManager.OnClientDisconnectCallback -= OnClientDisconnected;
         subscribedManager.OnTransportFailure -= OnTransportFailure;
@@ -427,294 +339,131 @@ public class NetworkUI : MonoBehaviour
 
     private void OnClientConnected(ulong clientId)
     {
-        NetworkManager networkManager = NetworkManager.Singleton;
-        if (networkManager == null) return;
-
-        if (clientId == networkManager.LocalClientId)
+        if (NetworkManager.Singleton != null && clientId == NetworkManager.Singleton.LocalClientId)
         {
             clientConnectPending = false;
             lastConnectionError = null;
-            Debug.Log($"[Arrtifact] Подключение установлено (clientId={clientId}).");
-        }
-        else
-        {
-            Debug.Log(
-                $"[Arrtifact] Клиент {clientId} подключился. " +
-                $"Всего клиентов: {networkManager.ConnectedClientsList.Count}.");
         }
     }
 
     private void OnClientDisconnected(ulong clientId)
     {
-        NetworkManager networkManager = NetworkManager.Singleton;
-        if (networkManager == null) return;
-
-        // При штатном Shutdown не показываем ложную ошибку подключения.
-        if (networkManager.ShutdownInProgress) return;
-
-        string reason = networkManager.DisconnectReason;
-        if (string.IsNullOrWhiteSpace(reason)) reason = "причина не указана";
-
-        if (networkManager.IsServer)
-        {
-            Debug.LogWarning($"[Arrtifact] Клиент {clientId} отключился: {reason}");
-            return;
-        }
-
+        NetworkManager nm = NetworkManager.Singleton;
+        if (nm == null || nm.ShutdownInProgress || nm.IsServer) return;
+        string reason = string.IsNullOrWhiteSpace(nm.DisconnectReason) ? "причина не указана" : nm.DisconnectReason;
         clientConnectPending = false;
         lastConnectionError = $"Не удалось подключиться: {reason}";
-        Debug.LogWarning($"[Arrtifact] Клиент отключён: {reason}");
     }
 
-    private void OnTransportFailure()
-    {
-        lastConnectionError = "Ошибка транспорта. Подробности в Player.log / Console.";
-        Debug.LogError("[Arrtifact] OnTransportFailure: транспорт сообщил об ошибке.");
-    }
+    private void OnTransportFailure() => lastConnectionError = "Ошибка транспорта. Проверьте Console.";
 
-    private void UpdateConnectionState(NetworkManager networkManager, bool listening)
+    private void UpdateConnectionState(NetworkManager nm, bool listening)
     {
-        bool connecting = listening &&
-                          networkManager.IsClient &&
-                          !networkManager.IsServer &&
-                          !networkManager.IsConnectedClient;
-
+        bool connecting = listening && nm.IsClient && !nm.IsServer && !nm.IsConnectedClient;
         if (connecting)
         {
-            if (!clientConnectPending)
-            {
-                clientConnectPending = true;
-                clientConnectStartTime = Time.unscaledTime;
-                lastConnectionError = null;
-            }
-
+            if (!clientConnectPending) { clientConnectPending = true; clientConnectStartTime = Time.unscaledTime; lastConnectionError = null; }
             return;
         }
-
-        if (networkManager.IsConnectedClient)
-        {
-            clientConnectPending = false;
-            return;
-        }
-
+        if (nm.IsConnectedClient) { clientConnectPending = false; return; }
         if (!listening && clientConnectPending)
         {
             clientConnectPending = false;
-            if (string.IsNullOrEmpty(lastConnectionError))
-            {
-                lastConnectionError = "Соединение не установлено. Проверьте IP хоста и UDP-порт.";
-            }
+            if (string.IsNullOrEmpty(lastConnectionError)) lastConnectionError = "Соединение не установлено.";
         }
     }
 
-    private void ResetConnectionState()
-    {
-        clientConnectPending = false;
-        lastConnectionError = null;
-    }
-
+    private void ResetConnectionState() { clientConnectPending = false; lastConnectionError = null; }
     private void DrawHostAddresses()
     {
         GUILayout.Label("IP для подключения (Tailscale / Radmin VPN / LAN):");
-
-        if (hostAddresses.Count == 0)
-        {
-            GUILayout.Label("  не удалось определить — проверьте Tailscale или Radmin VPN", hintStyle);
-            return;
-        }
+        if (hostAddresses.Count == 0) { GUILayout.Label("  IP не определены", hintStyle); return; }
 
         int shown = 0;
-        foreach (HostAddress hostAddress in hostAddresses)
+        foreach (HostAddress ha in hostAddresses)
         {
-            if (shown >= 6) break;
-
-            string label;
-            switch (hostAddress.Kind)
-            {
-                case AddressKind.Tailscale:
-                    label = $"★ Tailscale: {hostAddress.Address}";
-                    break;
-                case AddressKind.Radmin:
-                    label = $"★ Radmin VPN: {hostAddress.Address}";
-                    break;
-                default:
-                    label = $"{hostAddress.InterfaceName}: {hostAddress.Address}";
-                    break;
-            }
+            if (shown++ >= 6) break;
+            string label = ha.Kind == AddressKind.Tailscale ? $"★ Tailscale: {ha.Address}"
+                : ha.Kind == AddressKind.Radmin ? $"★ Radmin VPN: {ha.Address}"
+                : $"{ha.InterfaceName}: {ha.Address}";
 
             GUILayout.BeginHorizontal();
             GUILayout.Label(label, hintStyle, GUILayout.ExpandWidth(true));
-
-            if (GUILayout.Button("Копировать", GUILayout.Width(90f)))
-            {
-                GUIUtility.systemCopyBuffer = hostAddress.Address;
-            }
-
+            if (GUILayout.Button("Копировать", buttonStyle, GUILayout.Width(95f), GUILayout.Height(22f)))
+                GUIUtility.systemCopyBuffer = ha.Address;
             GUILayout.EndHorizontal();
-            shown++;
         }
     }
 
     private void RefreshHostAddresses()
     {
         hostAddresses.Clear();
-
         try
         {
-            foreach (NetworkInterface networkInterface in NetworkInterface.GetAllNetworkInterfaces())
+            foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (networkInterface.OperationalStatus != OperationalStatus.Up) continue;
-                if (networkInterface.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                bool ts = ni.Name.IndexOf("tailscale", StringComparison.OrdinalIgnoreCase) >= 0 || ni.Description.IndexOf("tailscale", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool rad = ni.Name.IndexOf("radmin", StringComparison.OrdinalIgnoreCase) >= 0 || ni.Description.IndexOf("radmin", StringComparison.OrdinalIgnoreCase) >= 0;
 
-                bool isTailscaleInterface =
-                    ContainsIgnoreCase(networkInterface.Name, "tailscale") ||
-                    ContainsIgnoreCase(networkInterface.Description, "tailscale");
-
-                bool isRadminInterface =
-                    ContainsIgnoreCase(networkInterface.Name, "radmin") ||
-                    ContainsIgnoreCase(networkInterface.Description, "radmin");
-
-                foreach (UnicastIPAddressInformation unicast in networkInterface.GetIPProperties().UnicastAddresses)
+                foreach (UnicastIPAddressInformation u in ni.GetIPProperties().UnicastAddresses)
                 {
-                    if (unicast.Address.AddressFamily != AddressFamily.InterNetwork) continue;
-
-                    string address = unicast.Address.ToString();
-                    if (address.StartsWith("127.", StringComparison.Ordinal)) continue;
-                    if (address.StartsWith("169.254.", StringComparison.Ordinal)) continue;
-                    if (hostAddresses.Exists(existing => existing.Address == address)) continue;
-
-                    AddressKind kind;
-                    if (isTailscaleInterface || IsTailscaleAddress(address))
-                    {
-                        kind = AddressKind.Tailscale;
-                    }
-                    else if (isRadminInterface)
-                    {
-                        kind = AddressKind.Radmin;
-                    }
-                    else
-                    {
-                        kind = AddressKind.Lan;
-                    }
-
-                    hostAddresses.Add(new HostAddress
-                    {
-                        Address = address,
-                        InterfaceName = networkInterface.Name,
-                        Kind = kind
-                    });
+                    if (u.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    string addr = u.Address.ToString();
+                    if (addr.StartsWith("127.") || addr.StartsWith("169.254.") || hostAddresses.Exists(e => e.Address == addr)) continue;
+                    AddressKind kind = (ts || IsTailscaleAddress(addr)) ? AddressKind.Tailscale : rad ? AddressKind.Radmin : AddressKind.Lan;
+                    hostAddresses.Add(new HostAddress { Address = addr, InterfaceName = ni.Name, Kind = kind });
                 }
             }
         }
-        catch (Exception exception)
-        {
-            Debug.LogWarning($"[Arrtifact] Не удалось получить список локальных IP: {exception.Message}");
-        }
-
-        // Tailscale — первым, затем Radmin VPN, затем обычная сеть.
-        hostAddresses.Sort((left, right) =>
-        {
-            int byKind = GetKindRank(left.Kind).CompareTo(GetKindRank(right.Kind));
-            return byKind != 0
-                ? byKind
-                : string.Compare(left.InterfaceName, right.InterfaceName, StringComparison.OrdinalIgnoreCase);
-        });
+        catch { }
+        hostAddresses.Sort((l, r) => ((int)r.Kind).CompareTo((int)l.Kind));
     }
 
-    private static int GetKindRank(AddressKind kind)
+    private static bool IsTailscaleAddress(string addr)
     {
-        switch (kind)
-        {
-            case AddressKind.Tailscale: return 0;
-            case AddressKind.Radmin: return 1;
-            default: return 2;
-        }
+        string[] p = addr.Split('.');
+        return p.Length == 4 && int.TryParse(p[0], out int a) && int.TryParse(p[1], out int b) && a == 100 && b >= 64 && b <= 127;
     }
 
-    private static bool IsTailscaleAddress(string address)
-    {
-        // Tailscale использует диапазон 100.64.0.0/10.
-        string[] parts = address.Split('.');
-        if (parts.Length != 4) return false;
-
-        if (!int.TryParse(parts[0], out int first) || !int.TryParse(parts[1], out int second))
-        {
-            return false;
-        }
-
-        return first == 100 && second >= 64 && second <= 127;
-    }
-
-    private static bool ContainsIgnoreCase(string value, string needle)
-    {
-        return !string.IsNullOrEmpty(value) &&
-               value.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
-    }
-
-    private static string GetBuildId()
-    {
-        string guid = Application.buildGUID;
-        if (!string.IsNullOrEmpty(guid))
-        {
-            return guid.Substring(0, Mathf.Min(8, guid.Length));
-        }
-
-        return Application.isEditor ? "editor" : "unknown";
-    }
+    private static string GetBuildId() =>
+        !string.IsNullOrEmpty(Application.buildGUID) ? Application.buildGUID.Substring(0, Mathf.Min(8, Application.buildGUID.Length)) : (Application.isEditor ? "editor" : "unknown");
 
     private string NormalizeAddress(string input)
     {
-        string address = string.IsNullOrWhiteSpace(input) ? string.Empty : input.Trim();
-
-        // Если пользователь ввёл IPv4:порт в поле адреса — разделяем.
-        int colon = address.LastIndexOf(':');
-        if (colon > 0 && address.IndexOf(':') == colon)
+        string addr = string.IsNullOrWhiteSpace(input) ? string.Empty : input.Trim();
+        int colon = addr.LastIndexOf(':');
+        if (colon > 0 && addr.IndexOf(':') == colon && ushort.TryParse(addr.Substring(colon + 1), out ushort p) && p != 0)
         {
-            string portPart = address.Substring(colon + 1);
-            if (ushort.TryParse(portPart, out ushort parsedPort) && parsedPort != 0)
-            {
-                portText = parsedPort.ToString();
-                address = address.Substring(0, colon).Trim();
-            }
+            portText = p.ToString();
+            addr = addr.Substring(0, colon).Trim();
         }
-
-        return address;
+        return addr;
     }
 
     private bool TryGetPort(out ushort port)
     {
-        if (!ushort.TryParse(portText, out port) || port == 0)
-        {
-            Debug.LogError($"Некорректный порт: \"{portText}\". Укажите число от 1 до 65535.");
-            lastConnectionError = $"Некорректный порт: \"{portText}\".";
-            port = 7777;
-            return false;
-        }
-
+        if (!ushort.TryParse(portText, out port) || port == 0) { lastConnectionError = $"Некорректный порт: \"{portText}\"."; port = 7777; return false; }
         return true;
     }
 
     private void EnsureStyles()
     {
-        if (titleStyle != null) return;
+        if (windowStyle != null) return;
+        backdropTex = MakeTex(new Color(0.05f, 0.06f, 0.08f, 1f));
+        pauseOverlayTex = MakeTex(new Color(0f, 0f, 0f, 0.55f));
+        bgTex = MakeTex(new Color(0.11f, 0.12f, 0.15f, 0.96f));
+        btnNormalTex = MakeTex(new Color(0.2f, 0.22f, 0.27f, 1f));
+        btnHoverTex = MakeTex(new Color(0.3f, 0.34f, 0.41f, 1f));
 
-        titleStyle = new GUIStyle(GUI.skin.label)
-        {
-            fontSize = 15,
-            fontStyle = FontStyle.Bold
-        };
-
-        hintStyle = new GUIStyle(GUI.skin.label)
-        {
-            fontSize = 11,
-            wordWrap = true
-        };
-
-        errorStyle = new GUIStyle(GUI.skin.label)
-        {
-            fontSize = 11,
-            wordWrap = true,
-            normal = { textColor = new Color(1f, 0.45f, 0.45f) }
-        };
+        windowStyle = new GUIStyle(GUI.skin.box) { normal = { background = bgTex }, padding = new RectOffset(18, 18, 14, 16) };
+        titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 20, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
+        subtitleStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.65f, 0.7f, 0.78f) } };
+        hintStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true, normal = { textColor = new Color(0.72f, 0.75f, 0.8f) } };
+        errorStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true, normal = { textColor = new Color(1f, 0.45f, 0.45f) } };
+        buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 13, fontStyle = FontStyle.Bold, normal = { background = btnNormalTex, textColor = Color.white }, hover = { background = btnHoverTex, textColor = Color.white }, active = { background = btnHoverTex, textColor = Color.white } };
+        inputStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(8, 8, 4, 4) };
     }
+
+    private static Texture2D MakeTex(Color c) { Texture2D t = new Texture2D(1, 1); t.SetPixel(0, 0, c); t.Apply(); return t; }
 }
