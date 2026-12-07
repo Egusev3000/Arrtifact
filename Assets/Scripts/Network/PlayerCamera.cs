@@ -3,9 +3,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
-/// <summary>
-/// Камера игрока с переключением между третьим и первым лицом по клавише F5.
-/// </summary>
+[DefaultExecutionOrder(100)]
 public class PlayerCamera : MonoBehaviour
 {
     [Header("Режим от третьего лица (Орбита)")]
@@ -17,13 +15,14 @@ public class PlayerCamera : MonoBehaviour
     [SerializeField] private float defaultPitch = 32f;
     [SerializeField] private Vector3 thirdPersonOffset = new Vector3(0f, 1.1f, 0f);
 
-    [Header("Режим от первого лица")]
-    [SerializeField] private Vector3 firstPersonEyeOffset = new Vector3(0f, 1.65f, 0.1f);
+    [Header("Режим от первого лица (Привязка к кости головы)")]
+    [SerializeField] private Vector3 headEyeOffset = new Vector3(0f, 0.10f, 0.16f);
+    [Range(0f, 1f)]
+    [SerializeField] private float headRotationInfluence = 0.35f;
     [SerializeField] private float fpMinPitch = -85f;
     [SerializeField] private float fpMaxPitch = 85f;
 
     [Header("Управление")]
-    [SerializeField] private float mouseSensitivity = 0.15f;
     [SerializeField] private float zoomSensitivity = 0.01f;
 
     [Header("Сглаживание и коллизии")]
@@ -33,6 +32,7 @@ public class PlayerCamera : MonoBehaviour
 
     private PlayerController target;
     private Renderer[] targetRenderers;
+    private Transform targetHeadBone;
     private float yaw;
     private float pitch;
     private bool cursorLocked;
@@ -43,24 +43,25 @@ public class PlayerCamera : MonoBehaviour
 
     public bool IsFirstPerson => isFirstPerson;
     public static bool IsPointerOverIMGUI { get; set; }
-
     public static bool IsInventoryOpen { get; set; }
-
-
 
     private void Awake()
     {
         pitch = isFirstPerson ? 0f : defaultPitch;
         yaw = 0f;
-    }
 
+        Camera cam = GetComponent<Camera>();
+        if (cam != null)
+        {
+            cam.nearClipPlane = 0.02f;
+        }
+    }
 
     private void Start()
     {
         SetCursorLocked(false);
         GameSettings.ApplyCameraSettings();
     }
-
 
     private void OnDisable()
     {
@@ -74,7 +75,6 @@ public class PlayerCamera : MonoBehaviour
         SetCursorLocked(true);
     }
 
-
     private void LateUpdate()
     {
         NetworkManager networkManager = NetworkManager.Singleton;
@@ -87,6 +87,7 @@ public class PlayerCamera : MonoBehaviour
                 SetTargetVisualsVisible(true);
                 target = null;
                 targetRenderers = null;
+                targetHeadBone = null;
             }
             if (cursorLocked) SetCursorLocked(false);
             ShowOverview();
@@ -99,6 +100,7 @@ public class PlayerCamera : MonoBehaviour
             if (target != null)
             {
                 targetRenderers = target.GetComponentsInChildren<Renderer>(true);
+                targetHeadBone = FindHeadBone(target.transform);
                 SetTargetVisualsVisible(!isFirstPerson);
                 SetCursorLocked(true);
             }
@@ -108,6 +110,11 @@ public class PlayerCamera : MonoBehaviour
         {
             ShowOverview();
             return;
+        }
+
+        if (targetHeadBone == null)
+        {
+            targetHeadBone = FindHeadBone(target.transform);
         }
 
         HandleShortcuts();
@@ -126,16 +133,8 @@ public class PlayerCamera : MonoBehaviour
             HandleLook();
         }
 
-
-        if (cursorLocked && !IsInventoryOpen)
-        {
-            HandleLook();
-        }
-
-
         FollowTarget();
     }
-
     private void HandleShortcuts()
     {
         Keyboard keyboard = Keyboard.current;
@@ -159,8 +158,6 @@ public class PlayerCamera : MonoBehaviour
                 SetCursorLocked(!cursorLocked);
             }
 
-
-
             if (keyboard.f5Key.wasPressedThisFrame && !IsInventoryOpen)
             {
                 ToggleViewMode();
@@ -179,13 +176,10 @@ public class PlayerCamera : MonoBehaviour
         }
     }
 
-
-
     private void ToggleViewMode()
     {
         isFirstPerson = !isFirstPerson;
 
-        // Ограничиваем текущий угол наклона под рамки нового режима
         if (isFirstPerson)
         {
             pitch = Mathf.Clamp(pitch, fpMinPitch, fpMaxPitch);
@@ -230,14 +224,23 @@ public class PlayerCamera : MonoBehaviour
 
         if (isFirstPerson)
         {
-            // В режиме от первого лица жёстко привязываем к точке глаз без инерционного отставания
-            Vector3 eyePosition = target.transform.position + target.transform.TransformDirection(firstPersonEyeOffset);
-            transform.position = eyePosition;
-            transform.rotation = rotation;
+            if (targetHeadBone != null)
+            {
+                transform.position = targetHeadBone.TransformPoint(headEyeOffset);
+
+                Quaternion headDeltaFromBody = Quaternion.Inverse(target.transform.rotation) * targetHeadBone.rotation;
+                Quaternion dampedHeadTilt = Quaternion.Slerp(Quaternion.identity, headDeltaFromBody, headRotationInfluence);
+
+                transform.rotation = dampedHeadTilt * rotation;
+            }
+            else
+            {
+                transform.position = target.transform.position + Vector3.up * 1.56f;
+                transform.rotation = rotation;
+            }
             return;
         }
 
-        // Режим от третьего лица (орбита)
         Vector3 focus = target.transform.position + thirdPersonOffset;
         Vector3 direction = -(rotation * Vector3.forward);
 
@@ -263,14 +266,15 @@ public class PlayerCamera : MonoBehaviour
 
     private void SetTargetVisualsVisible(bool visible)
     {
-        if (targetRenderers == null) return;
+        if (targetHeadBone != null)
+        {
+            targetHeadBone.localScale = Vector3.one;
+        }
 
+        if (targetRenderers == null) return;
         foreach (Renderer r in targetRenderers)
         {
-            if (r != null)
-            {
-                r.enabled = visible;
-            }
+            if (r != null) r.enabled = true;
         }
     }
 
@@ -290,5 +294,24 @@ public class PlayerCamera : MonoBehaviour
         cursorLocked = locked;
         Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
         Cursor.visible = !locked;
+    }
+
+    private static Transform FindHeadBone(Transform root)
+    {
+        Animator anim = root.GetComponentInChildren<Animator>();
+        if (anim != null && anim.isHuman)
+        {
+            Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
+            if (head != null) return head;
+        }
+
+        foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+        {
+            if (child.name.ToLowerInvariant().Contains("head"))
+            {
+                return child;
+            }
+        }
+        return null;
     }
 }

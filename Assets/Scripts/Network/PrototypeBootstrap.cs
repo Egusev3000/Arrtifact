@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public static class PrototypeBootstrap
 {
-    private const string PlayerPrefabResource = "PlayerCube";
+    private const string PlayerPrefabResource = "Player";
     private const string MaterialResource = "WorldMaterial";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]

@@ -3,13 +3,10 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-/// <summary>
-/// Сетевой предмет в мире (базовая моделька — шарик).
-/// Подсвечивает подсказку при наведении и подбирается на клавишу F.
-/// </summary>
 [RequireComponent(typeof(NetworkObject))]
 public class WorldItem : NetworkBehaviour
 {
+    public readonly NetworkVariable<FixedString64Bytes> ItemId = new NetworkVariable<FixedString64Bytes>();
     public readonly NetworkVariable<FixedString64Bytes> ItemName = new NetworkVariable<FixedString64Bytes>();
     public readonly NetworkVariable<FixedString128Bytes> ItemDescription = new NetworkVariable<FixedString128Bytes>();
     public readonly NetworkVariable<int> ItemCount = new NetworkVariable<int>(1);
@@ -19,6 +16,7 @@ public class WorldItem : NetworkBehaviour
     private static GUIStyle promptStyle;
 
     private Renderer sphereRenderer;
+    private GameObject customVisualInstance;
     private float baseY;
 
     private static GameObject cachedPrefab;
@@ -60,7 +58,26 @@ public class WorldItem : NetworkBehaviour
         return cachedPrefab;
     }
 
+    public static void SpawnInWorld(Vector3 position, string itemId, int count)
+    {
+        ItemData data = ItemDatabase.Get(itemId);
+        if (data != null)
+        {
+            SpawnInWorld(position, itemId, data.itemName, data.description, count, data.iconColor);
+        }
+        else
+        {
+            Debug.LogWarning($"[Arrtifact] Предмет '{itemId}' не найден в ItemDatabase.");
+            SpawnInWorld(position, itemId, itemId, "", count, Color.white);
+        }
+    }
+
     public static void SpawnInWorld(Vector3 position, string name, string description, int count, Color color)
+    {
+        SpawnInWorld(position, "", name, description, count, color);
+    }
+
+    private static void SpawnInWorld(Vector3 position, string itemId, string name, string description, int count, Color color)
     {
         NetworkManager nm = NetworkManager.Singleton;
         if (nm == null || !nm.IsServer) return;
@@ -68,7 +85,7 @@ public class WorldItem : NetworkBehaviour
         GameObject prefab = EnsurePrefabRegistered(nm);
         if (prefab == null)
         {
-            Debug.LogError("[Arrtifact] Не найден Assets/Resources/WorldItem.prefab. Нажмите в меню Arrtifact -> Rebuild WorldItem Prefab.");
+            Debug.LogError("[Arrtifact] Не найден Assets/Resources/WorldItem.prefab.");
             return;
         }
 
@@ -77,13 +94,12 @@ public class WorldItem : NetworkBehaviour
         netObj.Spawn(true);
 
         WorldItem worldItem = instance.GetComponent<WorldItem>();
-        worldItem.ItemName.Value = name;
-        worldItem.ItemDescription.Value = description;
+        worldItem.ItemId.Value = itemId ?? "";
+        worldItem.ItemName.Value = name ?? "";
+        worldItem.ItemDescription.Value = description ?? "";
         worldItem.ItemCount.Value = count;
         worldItem.ItemColor.Value = color;
     }
-
-
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
@@ -96,7 +112,42 @@ public class WorldItem : NetworkBehaviour
         }
 
         ApplyColor(ItemColor.Value);
+        UpdateWorldVisual(ItemId.Value.ToString());
+
         ItemColor.OnValueChanged += (_, newColor) => ApplyColor(newColor);
+        ItemId.OnValueChanged += (_, newId) => UpdateWorldVisual(newId.ToString());
+    }
+
+    private void UpdateWorldVisual(string itemId)
+    {
+        if (customVisualInstance != null)
+        {
+            Destroy(customVisualInstance);
+            customVisualInstance = null;
+        }
+
+        Transform defaultSphere = transform.Find("SphereVisual");
+        ItemData data = ItemDatabase.Get(itemId);
+
+        if (data == null || data.worldVisualPrefab == null)
+        {
+            if (defaultSphere != null) defaultSphere.gameObject.SetActive(true);
+            return;
+        }
+
+        if (defaultSphere != null)
+        {
+            defaultSphere.gameObject.SetActive(false);
+        }
+
+        customVisualInstance = Instantiate(data.worldVisualPrefab, transform, false);
+        customVisualInstance.transform.localPosition = Vector3.zero;
+        customVisualInstance.transform.localRotation = Quaternion.identity;
+
+        foreach (Collider col in customVisualInstance.GetComponentsInChildren<Collider>())
+        {
+            Destroy(col);
+        }
     }
 
     private void ApplyColor(Color color)
@@ -106,17 +157,16 @@ public class WorldItem : NetworkBehaviour
             sphereRenderer.material.color = color;
         }
     }
+
     private void Update()
     {
         if (!IsSpawned) return;
 
-        // Плавное вращение и покачивание шарика на месте
         transform.Rotate(Vector3.up, 75f * Time.deltaTime, Space.World);
         Vector3 pos = transform.position;
         pos.y = baseY + Mathf.Sin(Time.time * 3f) * 0.08f;
         transform.position = pos;
 
-        // Подбор на клавишу F, если этот предмет сейчас в фокусе
         if (hoveredItem == this && !PlayerCamera.IsInventoryOpen && Cursor.lockState == CursorLockMode.Locked)
         {
             Keyboard kb = Keyboard.current;
@@ -183,15 +233,29 @@ public class WorldItem : NetworkBehaviour
             PlayerController player = client.PlayerObject.GetComponent<PlayerController>();
             if (player != null)
             {
-                player.GiveItemClientRpc(
-                    ItemName.Value.ToString(),
-                    ItemDescription.Value.ToString(),
-                    ItemCount.Value,
-                    ItemColor.Value,
-                    new ClientRpcParams
-                    {
-                        Send = new ClientRpcSendParams { TargetClientIds = new[] { collectorClientId } }
-                    });
+                string id = ItemId.Value.ToString();
+                if (!string.IsNullOrEmpty(id))
+                {
+                    player.GiveItemByIdClientRpc(
+                        id,
+                        ItemCount.Value,
+                        new ClientRpcParams
+                        {
+                            Send = new ClientRpcSendParams { TargetClientIds = new[] { collectorClientId } }
+                        });
+                }
+                else
+                {
+                    player.GiveItemClientRpc(
+                        ItemName.Value.ToString(),
+                        ItemDescription.Value.ToString(),
+                        ItemCount.Value,
+                        ItemColor.Value,
+                        new ClientRpcParams
+                        {
+                            Send = new ClientRpcSendParams { TargetClientIds = new[] { collectorClientId } }
+                        });
+                }
             }
         }
 
