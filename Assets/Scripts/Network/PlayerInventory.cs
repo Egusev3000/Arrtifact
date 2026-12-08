@@ -69,7 +69,7 @@ public class PlayerInventory : MonoBehaviour
 
     private void Start()
     {
-        AddItem("pure_sword", 1);
+        AddItem("pure_sword_2", 1);
         AddItem("Деревянный щит", "Снаряжается в левую руку. Блок на ПКМ. Броня: +6.", 1, new Color(0.62f, 0.42f, 0.24f));
         AddItem("Кожаный нагрудник", "Лёгкая броня корпуса. Защита: +12.", 1, new Color(0.55f, 0.35f, 0.2f));
         AddItem("Стальной шлем", "Защита головы. Защита: +7.", 1, new Color(0.65f, 0.7f, 0.78f));
