@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00360656d5d0e2a48a06a15efa0033d0, type: 3}
+  m_Name: Sword1
+  m_EditorClassIdentifier: Assembly-CSharp::EquipmentItemData
+  itemId: sword_1
+  itemName: Sword
+  description: 
+  iconColor: {r: 1, g: 1, b: 1, a: 1}
+  icon: {fileID: 0}
+  isStackable: 0
+  maxStack: 1
+  sellPrice: 1
+  worldVisualPrefab: {fileID: 0}
+  allowedSlots: 24576
+  isTwoHanded: 0
+  damage: 28
+  defense: 0
+  bonusHealth: 0
+  bonusStamina: 0
+  equippedPrefab: {fileID: 1601774498044390240, guid: 5a374ac1e9969c0459802a74ad730454, type: 3}

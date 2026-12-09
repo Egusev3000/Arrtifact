@@ -7,10 +7,7 @@ using UnityEngine.InputSystem;
 public class WorldItem : NetworkBehaviour
 {
     public readonly NetworkVariable<FixedString64Bytes> ItemId = new NetworkVariable<FixedString64Bytes>();
-    public readonly NetworkVariable<FixedString64Bytes> ItemName = new NetworkVariable<FixedString64Bytes>();
-    public readonly NetworkVariable<FixedString128Bytes> ItemDescription = new NetworkVariable<FixedString128Bytes>();
     public readonly NetworkVariable<int> ItemCount = new NetworkVariable<int>(1);
-    public readonly NetworkVariable<Color> ItemColor = new NetworkVariable<Color>(Color.white);
 
     private static WorldItem hoveredItem;
     private static GUIStyle promptStyle;
@@ -60,25 +57,12 @@ public class WorldItem : NetworkBehaviour
 
     public static void SpawnInWorld(Vector3 position, string itemId, int count)
     {
-        ItemData data = ItemDatabase.Get(itemId);
-        if (data != null)
+        if (string.IsNullOrWhiteSpace(itemId))
         {
-            SpawnInWorld(position, itemId, data.itemName, data.description, count, data.iconColor);
+            Debug.LogWarning("[Arrtifact] Попытка заспавнить WorldItem с пустым itemId.");
+            return;
         }
-        else
-        {
-            Debug.LogWarning($"[Arrtifact] Предмет '{itemId}' не найден в ItemDatabase.");
-            SpawnInWorld(position, itemId, itemId, "", count, Color.white);
-        }
-    }
 
-    public static void SpawnInWorld(Vector3 position, string name, string description, int count, Color color)
-    {
-        SpawnInWorld(position, "", name, description, count, color);
-    }
-
-    private static void SpawnInWorld(Vector3 position, string itemId, string name, string description, int count, Color color)
-    {
         NetworkManager nm = NetworkManager.Singleton;
         if (nm == null || !nm.IsServer) return;
 
@@ -94,12 +78,10 @@ public class WorldItem : NetworkBehaviour
         netObj.Spawn(true);
 
         WorldItem worldItem = instance.GetComponent<WorldItem>();
-        worldItem.ItemId.Value = itemId ?? "";
-        worldItem.ItemName.Value = name ?? "";
-        worldItem.ItemDescription.Value = description ?? "";
-        worldItem.ItemCount.Value = count;
-        worldItem.ItemColor.Value = color;
+        worldItem.ItemId.Value = itemId.Trim();
+        worldItem.ItemCount.Value = Mathf.Max(1, count);
     }
+
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
@@ -111,10 +93,7 @@ public class WorldItem : NetworkBehaviour
             sphereRenderer = visual.GetComponent<Renderer>();
         }
 
-        ApplyColor(ItemColor.Value);
         UpdateWorldVisual(ItemId.Value.ToString());
-
-        ItemColor.OnValueChanged += (_, newColor) => ApplyColor(newColor);
         ItemId.OnValueChanged += (_, newId) => UpdateWorldVisual(newId.ToString());
     }
 
@@ -128,6 +107,11 @@ public class WorldItem : NetworkBehaviour
 
         Transform defaultSphere = transform.Find("SphereVisual");
         ItemData data = ItemDatabase.Get(itemId);
+
+        if (data != null && sphereRenderer != null)
+        {
+            sphereRenderer.material.color = data.iconColor;
+        }
 
         if (data == null || data.worldVisualPrefab == null)
         {
@@ -147,14 +131,6 @@ public class WorldItem : NetworkBehaviour
         foreach (Collider col in customVisualInstance.GetComponentsInChildren<Collider>())
         {
             Destroy(col);
-        }
-    }
-
-    private void ApplyColor(Color color)
-    {
-        if (sphereRenderer != null)
-        {
-            sphereRenderer.material.color = color;
         }
     }
 
@@ -227,30 +203,18 @@ public class WorldItem : NetworkBehaviour
     {
         if (!IsServer || !IsSpawned) return;
 
-        NetworkManager nm = NetworkManager.Singleton;
-        if (nm != null && nm.ConnectedClients.TryGetValue(collectorClientId, out NetworkClient client) && client.PlayerObject != null)
+        string id = ItemId.Value.ToString();
+        if (!string.IsNullOrEmpty(id))
         {
-            PlayerController player = client.PlayerObject.GetComponent<PlayerController>();
-            if (player != null)
+            NetworkManager nm = NetworkManager.Singleton;
+            if (nm != null && nm.ConnectedClients.TryGetValue(collectorClientId, out NetworkClient client) && client.PlayerObject != null)
             {
-                string id = ItemId.Value.ToString();
-                if (!string.IsNullOrEmpty(id))
+                PlayerController player = client.PlayerObject.GetComponent<PlayerController>();
+                if (player != null)
                 {
                     player.GiveItemByIdClientRpc(
                         id,
                         ItemCount.Value,
-                        new ClientRpcParams
-                        {
-                            Send = new ClientRpcSendParams { TargetClientIds = new[] { collectorClientId } }
-                        });
-                }
-                else
-                {
-                    player.GiveItemClientRpc(
-                        ItemName.Value.ToString(),
-                        ItemDescription.Value.ToString(),
-                        ItemCount.Value,
-                        ItemColor.Value,
                         new ClientRpcParams
                         {
                             Send = new ClientRpcSendParams { TargetClientIds = new[] { collectorClientId } }
@@ -278,8 +242,12 @@ public class WorldItem : NetworkBehaviour
             };
         }
 
+        string id = ItemId.Value.ToString();
+        ItemData data = ItemDatabase.Get(id);
+        string displayName = data != null ? data.itemName : id;
+
         string countSuffix = ItemCount.Value > 1 ? $" (x{ItemCount.Value})" : "";
-        string text = $"[F] Подобрать: {ItemName.Value}{countSuffix}";
+        string text = $"[F] Подобрать: {displayName}{countSuffix}";
 
         float width = 280f;
         float height = 32f;

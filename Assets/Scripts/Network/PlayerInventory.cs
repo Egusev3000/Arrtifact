@@ -1,144 +1,156 @@
-﻿using UnityEngine;
-using UnityEngine.InputSystem;
+﻿using System;
+using UnityEngine;
 
 public class PlayerInventory : MonoBehaviour
 {
-    public const int SlotCount = 12;
-    private const int Columns = 4;
-
-    public enum ItemCategory
-    {
-        Consumable,
-        WeaponOneHanded,
-        OffhandShield,
-        Helmet,
-        Chestplate,
-        Legs,
-        Misc
-    }
+    public const int SlotCount = 16;
 
     public enum EquipSlotType
     {
         None = -1,
         Head = 0,
-        Chest = 1,
-        Legs = 2,
-        RightHand = 3,
-        LeftHand = 4
+        Shoulders = 1,
+        Chest = 2,
+        Hands = 3,
+        Waist = 4,
+        Legs = 5,
+        Feet = 6,
+        Back = 7,
+        Neck = 8,
+        Ring1 = 9,
+        Ring2 = 10,
+        Artifact1 = 11,
+        Artifact2 = 12,
+        RightHand = 13,
+        LeftHand = 14
     }
 
-    [System.Serializable]
-    public struct InventoryItem
+    [Flags]
+    public enum EquipSlotMask
+    {
+        None = 0,
+        Head = 1 << 0,
+        Shoulders = 1 << 1,
+        Chest = 1 << 2,
+        Hands = 1 << 3,
+        Waist = 1 << 4,
+        Legs = 1 << 5,
+        Feet = 1 << 6,
+        Back = 1 << 7,
+        Neck = 1 << 8,
+        Ring1 = 1 << 9,
+        Ring2 = 1 << 10,
+        Artifact1 = 1 << 11,
+        Artifact2 = 1 << 12,
+        RightHand = 1 << 13,
+        LeftHand = 1 << 14,
+
+        AnyRing = Ring1 | Ring2,
+        AnyArtifact = Artifact1 | Artifact2,
+        AnyHand = RightHand | LeftHand
+    }
+
+    public static readonly int EquipSlotCount = Enum.GetValues(typeof(EquipSlotType)).Length - 1;
+
+    public static EquipSlotMask SlotToMask(EquipSlotType slot) =>
+        slot == EquipSlotType.None ? EquipSlotMask.None : (EquipSlotMask)(1 << (int)slot);
+
+    [Serializable]
+    public struct InventorySlot
     {
         public string ItemId;
-        public string Name;
-        public string Description;
         public int Count;
-        public Color IconColor;
-        public ItemCategory Category;
-        public float Damage;
-        public float Defense;
 
-        public bool IsEmpty => string.IsNullOrEmpty(Name) || Count <= 0;
-        public bool IsEquippable => Category != ItemCategory.Consumable && Category != ItemCategory.Misc;
+        public bool IsEmpty => string.IsNullOrEmpty(ItemId) || Count <= 0;
+        public ItemData Data => IsEmpty ? null : ItemDatabase.Get(ItemId);
     }
 
+    private readonly InventorySlot[] slots = new InventorySlot[SlotCount];
+    private readonly InventorySlot[] equipped = new InventorySlot[EquipSlotCount];
+    private PlayerInventoryUI ui;
 
-    private readonly InventoryItem[] slots = new InventoryItem[SlotCount];
-    private readonly InventoryItem[] equipped = new InventoryItem[5];
+    public event Action OnInventoryChanged;
 
-    private int selectedSlot = -1;
-    private EquipSlotType selectedEquipSlot = EquipSlotType.None;
-    private bool isOpen;
+    public bool IsOpen => ui != null && ui.IsOpen;
+    public InventorySlot GetBagSlot(int index) => (index >= 0 && index < SlotCount) ? slots[index] : default;
+    public InventorySlot GetEquipSlot(EquipSlotType slot) => slot != EquipSlotType.None ? equipped[(int)slot] : default;
 
-    private GUIStyle windowStyle, titleStyle, sectionStyle, slotStyle, selectedSlotStyle, equipSlotStyle, countStyle, descStyle, btnStyle;
-    private Texture2D bgTex, slotTex, slotSelectedTex, equipTex, btnTex;
+    public InventorySlot RightHandItem => equipped[(int)EquipSlotType.RightHand];
+    public InventorySlot LeftHandItem => equipped[(int)EquipSlotType.LeftHand];
+    public bool IsTwoHandedEquipped => RightHandItem.Data is EquipmentItemData eq && eq.isTwoHanded;
 
-    public bool IsOpen => isOpen;
-    public InventoryItem RightHandItem => equipped[(int)EquipSlotType.RightHand];
-    public InventoryItem LeftHandItem => equipped[(int)EquipSlotType.LeftHand];
+    public float TotalDefense => SumEquipStat(eq => eq.defense);
+    public float TotalBonusHealth => SumEquipStat(eq => eq.bonusHealth);
+    public float TotalBonusStamina => SumEquipStat(eq => eq.bonusStamina);
+    public float MainHandDamage => RightHandItem.Data is EquipmentItemData eq && eq.damage > 0f ? eq.damage : 8f;
+    public float OffHandDamage => LeftHandItem.Data is EquipmentItemData eq && eq.damage > 0f ? eq.damage : 0f;
 
-    public float TotalDefense =>
-        equipped[(int)EquipSlotType.Head].Defense +
-        equipped[(int)EquipSlotType.Chest].Defense +
-        equipped[(int)EquipSlotType.Legs].Defense +
-        equipped[(int)EquipSlotType.LeftHand].Defense;
+    private float SumEquipStat(Func<EquipmentItemData, float> selector)
+    {
+        float total = 0f;
+        for (int i = 0; i < EquipSlotCount; i++)
+        {
+            if (equipped[i].Data is EquipmentItemData eq)
+                total += selector(eq);
+        }
+        return total;
+    }
 
-    public float MainHandDamage =>
-        equipped[(int)EquipSlotType.RightHand].IsEmpty ? 8f : equipped[(int)EquipSlotType.RightHand].Damage;
+    private void Awake()
+    {
+        ui = GetComponent<PlayerInventoryUI>() ?? gameObject.AddComponent<PlayerInventoryUI>();
+    }
 
     private void Start()
     {
-        AddItem("pure_sword_2", 1);
-        AddItem("Деревянный щит", "Снаряжается в левую руку. Блок на ПКМ. Броня: +6.", 1, new Color(0.62f, 0.42f, 0.24f));
-        AddItem("Кожаный нагрудник", "Лёгкая броня корпуса. Защита: +12.", 1, new Color(0.55f, 0.35f, 0.2f));
-        AddItem("Стальной шлем", "Защита головы. Защита: +7.", 1, new Color(0.65f, 0.7f, 0.78f));
-        AddItem("Аптечка", "Восстанавливает 35 HP при использовании.", 2, new Color(0.25f, 0.8f, 0.4f));
-        AddItem("Энергетик", "Мгновенно восстанавливает 50 стамины.", 3, new Color(0.25f, 0.65f, 0.95f));
-    }
-
-    private void OnDisable()
-    {
-        if (isOpen) SetOpen(false);
-    }
-
-    private void OnDestroy()
-    {
-        if (bgTex != null) Destroy(bgTex);
-        if (slotTex != null) Destroy(slotTex);
-        if (slotSelectedTex != null) Destroy(slotSelectedTex);
-        if (equipTex != null) Destroy(equipTex);
-        if (btnTex != null) Destroy(btnTex);
-    }
-
-    private void Update()
-    {
-        Keyboard keyboard = Keyboard.current;
-        if (keyboard != null && keyboard.eKey.wasPressedThisFrame)
-        {
-            if (isOpen || Cursor.lockState == CursorLockMode.Locked)
-            {
-                SetOpen(!isOpen);
-            }
-        }
-
-        if (isOpen && !PlayerCamera.IsInventoryOpen)
-        {
-            isOpen = false;
-            ClearSelection();
-        }
+        ApplyStarterLoadout();
     }
 
     public void SetOpen(bool open)
     {
-        isOpen = open;
-        PlayerCamera.IsInventoryOpen = open;
+        if (ui != null) ui.SetOpen(open);
+    }
 
-        if (open)
+    private void ApplyStarterLoadout()
+    {
+        StarterLoadoutData loadout = Resources.Load<StarterLoadoutData>("DefaultLoadout");
+        if (loadout == null)
         {
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
+            AddItem("sword_1", 1);
+            AddItem("helmet_1", 1);
+            return;
         }
-        else
+
+        foreach (var entry in loadout.items)
         {
-            ClearSelection();
-            PlayerCamera cam = Camera.main != null ? Camera.main.GetComponent<PlayerCamera>() : null;
-            if (cam != null) cam.OnInventoryClosed();
-            else
+            if (string.IsNullOrWhiteSpace(entry.itemId)) continue;
+            AddItem(entry.itemId, entry.count);
+            if (entry.autoEquip) AutoEquipLastAdded(entry.itemId);
+        }
+    }
+
+    private void AutoEquipLastAdded(string itemId)
+    {
+        for (int i = SlotCount - 1; i >= 0; i--)
+        {
+            if (slots[i].ItemId != itemId || slots[i].Data is not EquipmentItemData eq) continue;
+
+            for (int s = 0; s < EquipSlotCount; s++)
             {
-                Cursor.lockState = CursorLockMode.Locked;
-                Cursor.visible = false;
+                EquipSlotType target = (EquipSlotType)s;
+                if (CanEquipToSlot(eq, target) && equipped[s].IsEmpty)
+                {
+                    TryEquipFromBag(i, target);
+                    return;
+                }
             }
+            return;
         }
     }
 
-    private void ClearSelection()
+    public bool AddItem(string itemId, int count = 1)
     {
-        selectedSlot = -1;
-        selectedEquipSlot = EquipSlotType.None;
-    }
-    public bool AddItem(string itemId, int count)
-    {
+        if (count <= 0) return false;
         ItemData data = ItemDatabase.Get(itemId);
         if (data == null)
         {
@@ -146,116 +158,163 @@ public class PlayerInventory : MonoBehaviour
             return false;
         }
 
+        int remaining = count;
+
         if (data.isStackable)
         {
-            for (int i = 0; i < SlotCount; i++)
+            int maxStack = Mathf.Max(1, data.maxStack);
+            for (int i = 0; i < SlotCount && remaining > 0; i++)
             {
-                if (!slots[i].IsEmpty && slots[i].ItemId == itemId)
+                if (!slots[i].IsEmpty && slots[i].ItemId == data.itemId && slots[i].Count < maxStack)
                 {
-                    slots[i].Count += count;
-                    return true;
+                    int toAdd = Mathf.Min(maxStack - slots[i].Count, remaining);
+                    slots[i].Count += toAdd;
+                    remaining -= toAdd;
                 }
             }
         }
 
-        for (int i = 0; i < SlotCount; i++)
+        int limit = data.isStackable ? Mathf.Max(1, data.maxStack) : 1;
+        for (int i = 0; i < SlotCount && remaining > 0; i++)
         {
             if (slots[i].IsEmpty)
             {
-                slots[i] = new InventoryItem
-                {
-                    ItemId = data.itemId,
-                    Name = data.itemName,
-                    Description = data.description,
-                    Count = count,
-                    IconColor = data.iconColor,
-                    Category = data.category,
-                    Damage = data.damage,
-                    Defense = data.defense
-                };
-                return true;
+                int toAdd = Mathf.Min(limit, remaining);
+                slots[i] = new InventorySlot { ItemId = data.itemId, Count = toAdd };
+                remaining -= toAdd;
             }
         }
 
+        if (remaining < count) OnInventoryChanged?.Invoke();
+        return remaining < count;
+    }
+    public bool CanEquipToSlot(EquipmentItemData eqData, EquipSlotType slot) =>
+        eqData != null && slot != EquipSlotType.None && (eqData.allowedSlots & SlotToMask(slot)) != 0;
+
+    public void SwapOrMergeBagSlots(int fromIndex, int toIndex)
+    {
+        if (fromIndex == toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= SlotCount || toIndex >= SlotCount) return;
+        if (slots[fromIndex].IsEmpty) return;
+
+        ItemData data = slots[fromIndex].Data;
+        if (data != null && data.isStackable && !slots[toIndex].IsEmpty && slots[toIndex].ItemId == slots[fromIndex].ItemId)
+        {
+            int maxStack = Mathf.Max(1, data.maxStack);
+            int space = maxStack - slots[toIndex].Count;
+            if (space > 0)
+            {
+                int move = Mathf.Min(space, slots[fromIndex].Count);
+                slots[toIndex].Count += move;
+                slots[fromIndex].Count -= move;
+                if (slots[fromIndex].Count <= 0) slots[fromIndex] = default;
+                OnInventoryChanged?.Invoke();
+                return;
+            }
+        }
+
+        (slots[fromIndex], slots[toIndex]) = (slots[toIndex], slots[fromIndex]);
+        OnInventoryChanged?.Invoke();
+    }
+
+    public bool TryEquipFromBag(int bagIndex, EquipSlotType targetSlot)
+    {
+        if (bagIndex < 0 || bagIndex >= SlotCount || targetSlot == EquipSlotType.None) return false;
+        if (slots[bagIndex].Data is not EquipmentItemData eqData || !CanEquipToSlot(eqData, targetSlot)) return false;
+
+        if (targetSlot == EquipSlotType.LeftHand && IsTwoHandedEquipped && !TryMoveEquipToFreeBagSlot(EquipSlotType.RightHand))
+            return false;
+
+        if (eqData.isTwoHanded && !equipped[(int)EquipSlotType.LeftHand].IsEmpty && !TryMoveEquipToFreeBagSlot(EquipSlotType.LeftHand))
+            return false;
+
+        int eqIdx = (int)targetSlot;
+        (equipped[eqIdx], slots[bagIndex]) = (slots[bagIndex], equipped[eqIdx]);
+
+        OnInventoryChanged?.Invoke();
+        return true;
+    }
+
+    public bool TryUnequipToBag(EquipSlotType fromSlot, int targetBagIndex = -1)
+    {
+        if (fromSlot == EquipSlotType.None) return false;
+        int eqIdx = (int)fromSlot;
+        if (equipped[eqIdx].IsEmpty) return false;
+
+        if (targetBagIndex >= 0 && targetBagIndex < SlotCount)
+        {
+            if (slots[targetBagIndex].IsEmpty)
+            {
+                slots[targetBagIndex] = equipped[eqIdx];
+                equipped[eqIdx] = default;
+                OnInventoryChanged?.Invoke();
+                return true;
+            }
+            if (slots[targetBagIndex].Data is EquipmentItemData swapEq && CanEquipToSlot(swapEq, fromSlot))
+            {
+                return TryEquipFromBag(targetBagIndex, fromSlot);
+            }
+        }
+
+        if (TryMoveEquipToFreeBagSlot(fromSlot))
+        {
+            OnInventoryChanged?.Invoke();
+            return true;
+        }
         return false;
     }
 
-    public bool AddItem(string itemName, string description, int count, Color color)
+    public bool TrySwapEquipSlots(EquipSlotType fromSlot, EquipSlotType toSlot)
     {
-        ResolveItemStats(itemName, out ItemCategory category, out float damage, out float defense);
+        if (fromSlot == toSlot || fromSlot == EquipSlotType.None || toSlot == EquipSlotType.None) return false;
 
-        if (category == ItemCategory.Consumable || category == ItemCategory.Misc)
-        {
-            for (int i = 0; i < SlotCount; i++)
-            {
-                if (!slots[i].IsEmpty && slots[i].Name == itemName)
-                {
-                    slots[i].Count += count;
-                    return true;
-                }
-            }
-        }
+        InventorySlot fromItem = equipped[(int)fromSlot];
+        InventorySlot toItem = equipped[(int)toSlot];
 
-        for (int i = 0; i < SlotCount; i++)
-        {
-            if (slots[i].IsEmpty)
-            {
-                slots[i] = new InventoryItem
-                {
-                    Name = itemName,
-                    Description = description,
-                    Count = count,
-                    IconColor = color,
-                    Category = category,
-                    Damage = damage,
-                    Defense = defense
-                };
-                return true;
-            }
-        }
+        if (fromItem.Data is not EquipmentItemData fromEq || !CanEquipToSlot(fromEq, toSlot)) return false;
+        if (!toItem.IsEmpty && (toItem.Data is not EquipmentItemData toEq || !CanEquipToSlot(toEq, fromSlot))) return false;
+        if (fromEq.isTwoHanded && toSlot == EquipSlotType.LeftHand) return false;
 
-        return false;
+        (equipped[(int)fromSlot], equipped[(int)toSlot]) = (toItem, fromItem);
+        OnInventoryChanged?.Invoke();
+        return true;
     }
 
-    private static void ResolveItemStats(string name, out ItemCategory category, out float damage, out float defense)
+    public void UseBagItem(int index)
     {
-        string lower = name.ToLowerInvariant();
-        damage = 0f;
-        defense = 0f;
+        if (index < 0 || index >= SlotCount || slots[index].IsEmpty) return;
+        ItemData data = slots[index].Data;
+        if (data != null && data.Use(GetComponent<PlayerController>()))
+        {
+            slots[index].Count--;
+            if (slots[index].Count <= 0) slots[index] = default;
+            OnInventoryChanged?.Invoke();
+        }
+    }
 
-        if (lower.Contains("меч") || lower.Contains("клинок") || lower.Contains("топор") || lower.Contains("булава"))
-        {
-            category = ItemCategory.WeaponOneHanded;
-            damage = 22f;
-        }
-        else if (lower.Contains("щит"))
-        {
-            category = ItemCategory.OffhandShield;
-            defense = 6f;
-        }
-        else if (lower.Contains("шлем") || lower.Contains("каска"))
-        {
-            category = ItemCategory.Helmet;
-            defense = 7f;
-        }
-        else if (lower.Contains("нагрудник") || lower.Contains("броня") || lower.Contains("кираса"))
-        {
-            category = ItemCategory.Chestplate;
-            defense = 12f;
-        }
-        else if (lower.Contains("поножи") || lower.Contains("ботинки") || lower.Contains("штаны"))
-        {
-            category = ItemCategory.Legs;
-            defense = 6f;
-        }
-        else if (lower.Contains("аптечка") || lower.Contains("энергетик"))
-        {
-            category = ItemCategory.Consumable;
-        }
-        else
-        {
-            category = ItemCategory.Misc;
-        }
+    public void DropFromBag(int index, int amount = 1)
+    {
+        if (index < 0 || index >= SlotCount || slots[index].IsEmpty) return;
+        ItemData data = slots[index].Data;
+        if (data != null && data.Type == ItemType.Quest) return;
+
+        int dropCount = Mathf.Min(amount, slots[index].Count);
+        if (!SpawnDroppedItem(slots[index].ItemId, dropCount)) return;
+
+        slots[index].Count -= dropCount;
+        if (slots[index].Count <= 0) slots[index] = default;
+        OnInventoryChanged?.Invoke();
+    }
+
+    public void DropFromEquip(EquipSlotType slotType)
+    {
+        if (slotType == EquipSlotType.None) return;
+        int eqIdx = (int)slotType;
+        if (equipped[eqIdx].IsEmpty) return;
+
+        if (!SpawnDroppedItem(equipped[eqIdx].ItemId, 1)) return;
+
+        equipped[eqIdx] = default;
+        OnInventoryChanged?.Invoke();
     }
 
     public void RequestPickupItem(WorldItem item)
@@ -265,24 +324,21 @@ public class PlayerInventory : MonoBehaviour
         item.CollectServerRpc(player.OwnerClientId);
     }
 
-    private void EquipFromBackpack(int bagIndex, EquipSlotType targetSlot)
+    private bool SpawnDroppedItem(string itemId, int count)
     {
-        InventoryItem item = slots[bagIndex];
-        if (item.IsEmpty || targetSlot == EquipSlotType.None) return;
+        PlayerController player = GetComponent<PlayerController>();
+        if (player == null) return false;
 
-        int eqIdx = (int)targetSlot;
-        InventoryItem previous = equipped[eqIdx];
-
-        equipped[eqIdx] = item;
-        slots[bagIndex] = previous;
-        ClearSelection();
-        NotifyCombatEquipmentChanged();
+        Vector3 dropPos = transform.position + transform.forward * 1.5f;
+        dropPos.y = 0.35f;
+        player.DropItemByIdServerRpc(dropPos, itemId, count);
+        return true;
     }
 
-    private void UnequipToBackpack(EquipSlotType slotType)
+    private bool TryMoveEquipToFreeBagSlot(EquipSlotType slotType)
     {
         int eqIdx = (int)slotType;
-        if (slotType == EquipSlotType.None || equipped[eqIdx].IsEmpty) return;
+        if (equipped[eqIdx].IsEmpty) return true;
 
         for (int i = 0; i < SlotCount; i++)
         {
@@ -290,263 +346,29 @@ public class PlayerInventory : MonoBehaviour
             {
                 slots[i] = equipped[eqIdx];
                 equipped[eqIdx] = default;
-                ClearSelection();
-                NotifyCombatEquipmentChanged();
-                return;
+                return true;
             }
         }
+        return false;
     }
 
-    private void NotifyCombatEquipmentChanged()
+    public static string GetSlotDisplayName(EquipSlotType slot) => slot switch
     {
-        if (TryGetComponent(out PlayerCombat combat))
-        {
-            combat.SyncEquipmentFromInventory(this);
-        }
-    }
-
-    private void UseItem(int index)
-    {
-        InventoryItem item = slots[index];
-        if (item.IsEmpty) return;
-
-        PlayerController player = GetComponent<PlayerController>();
-        if (player == null) return;
-
-        if (item.Name == "Аптечка")
-        {
-            player.RequestHealServerRpc(35f);
-            ConsumeOne(index);
-        }
-        else if (item.Name == "Энергетик")
-        {
-            player.RestoreStamina(50f);
-            ConsumeOne(index);
-        }
-    }
-
-    private void DropOne(int index)
-    {
-        InventoryItem item = slots[index];
-        if (item.IsEmpty) return;
-
-        PlayerController player = GetComponent<PlayerController>();
-        if (player != null)
-        {
-            Vector3 dropPos = transform.position + transform.forward * 1.5f;
-            dropPos.y = 0.35f;
-
-            if (!string.IsNullOrEmpty(item.ItemId))
-                player.DropItemByIdServerRpc(dropPos, item.ItemId, 1);
-            else
-                player.DropItemServerRpc(dropPos, item.Name, item.Description, 1, item.IconColor);
-
-            ConsumeOne(index);
-        }
-    }
-
-
-    private void ConsumeOne(int index)
-    {
-        slots[index].Count--;
-        if (slots[index].Count <= 0)
-        {
-            slots[index] = default;
-            ClearSelection();
-        }
-    }
-    private void OnGUI()
-    {
-        if (!isOpen) return;
-        EnsureStyles();
-
-        GUILayout.BeginArea(new Rect(0f, 0f, Screen.width, Screen.height));
-        GUILayout.FlexibleSpace();
-        GUILayout.BeginHorizontal();
-        GUILayout.FlexibleSpace();
-
-        GUILayout.BeginVertical(windowStyle, GUILayout.Width(640f));
-        GUILayout.Label("ЭКИПИРОВКА И ИНВЕНТАРЬ  [E]", titleStyle);
-        GUILayout.Space(10f);
-
-        GUILayout.BeginHorizontal();
-
-        GUILayout.BeginVertical(GUILayout.Width(250f));
-        GUILayout.Label("СНАРЯЖЕНИЕ", sectionStyle);
-        GUILayout.Space(4f);
-        DrawEquipButton(EquipSlotType.Head, "Голова");
-        GUILayout.Space(4f);
-        DrawEquipButton(EquipSlotType.Chest, "Корпус");
-        GUILayout.Space(4f);
-        DrawEquipButton(EquipSlotType.Legs, "Ноги");
-        GUILayout.Space(8f);
-        GUILayout.Label("ОРУЖИЕ (РУКИ)", sectionStyle);
-        GUILayout.Space(4f);
-        DrawEquipButton(EquipSlotType.RightHand, "Правая рука");
-        GUILayout.Space(4f);
-        DrawEquipButton(EquipSlotType.LeftHand, "Левая рука");
-        GUILayout.Space(8f);
-        GUILayout.Label($"Защита: {TotalDefense:0}  |  Урон: {MainHandDamage:0}", countStyle);
-        GUILayout.EndVertical();
-
-        GUILayout.Space(14f);
-
-        GUILayout.BeginVertical(GUILayout.Width(350f));
-        GUILayout.Label("РЮКЗАК", sectionStyle);
-        GUILayout.Space(4f);
-        int rows = Mathf.CeilToInt((float)SlotCount / Columns);
-        for (int r = 0; r < rows; r++)
-        {
-            GUILayout.BeginHorizontal();
-            for (int c = 0; c < Columns; c++)
-            {
-                DrawBackpackSlot(r * Columns + c);
-            }
-            GUILayout.EndHorizontal();
-            GUILayout.Space(4f);
-        }
-        GUILayout.EndVertical();
-
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(10f);
-        DrawSelectedItemPanel();
-
-        GUILayout.EndVertical();
-
-        GUILayout.FlexibleSpace();
-        GUILayout.EndHorizontal();
-        GUILayout.FlexibleSpace();
-        GUILayout.EndArea();
-    }
-
-    private void DrawEquipButton(EquipSlotType slotType, string slotTitle)
-    {
-        int idx = (int)slotType;
-        InventoryItem item = equipped[idx];
-        bool isSelected = selectedEquipSlot == slotType;
-        GUIStyle style = isSelected ? selectedSlotStyle : equipSlotStyle;
-
-        string text = item.IsEmpty ? $"{slotTitle}: [Пусто]" : $"{slotTitle}: {item.Name}";
-        if (GUILayout.Button(text, style, GUILayout.Height(34f)))
-        {
-            selectedSlot = -1;
-            selectedEquipSlot = isSelected ? EquipSlotType.None : slotType;
-        }
-    }
-
-    private void DrawBackpackSlot(int index)
-    {
-        InventoryItem item = slots[index];
-        bool isSelected = selectedSlot == index;
-        GUIStyle style = isSelected ? selectedSlotStyle : slotStyle;
-
-        string label = item.IsEmpty ? "" : (item.Count > 1 ? $"{item.Name}\nx{item.Count}" : item.Name);
-        if (GUILayout.Button(label, style, GUILayout.Width(80f), GUILayout.Height(62f)))
-        {
-            selectedEquipSlot = EquipSlotType.None;
-            selectedSlot = isSelected ? -1 : index;
-        }
-
-        if (!item.IsEmpty && Event.current.type == EventType.Repaint)
-        {
-            Rect r = GUILayoutUtility.GetLastRect();
-            Color prev = GUI.color;
-            GUI.color = item.IconColor;
-            GUI.DrawTexture(new Rect(r.x + 6f, r.y + 6f, 10f, 10f), Texture2D.whiteTexture);
-            GUI.color = prev;
-        }
-    }
-
-    private void DrawSelectedItemPanel()
-    {
-        if (selectedEquipSlot != EquipSlotType.None)
-        {
-            InventoryItem eq = equipped[(int)selectedEquipSlot];
-            if (eq.IsEmpty)
-            {
-                GUILayout.Label("Слот пуст. Выберите предмет в рюкзаке, чтобы экипировать.", descStyle);
-                return;
-            }
-
-            GUILayout.Label($"[Надето] {eq.Name}", countStyle);
-            GUILayout.Label(eq.Description, descStyle);
-            GUILayout.Space(6f);
-            if (GUILayout.Button("Снять в рюкзак", btnStyle, GUILayout.Width(160f), GUILayout.Height(28f)))
-            {
-                UnequipToBackpack(selectedEquipSlot);
-            }
-            return;
-        }
-
-        if (selectedSlot < 0 || selectedSlot >= SlotCount || slots[selectedSlot].IsEmpty)
-        {
-            GUILayout.Label("Выберите слот в рюкзаке или экипировке.", descStyle);
-            return;
-        }
-
-        InventoryItem item = slots[selectedSlot];
-        GUILayout.Label(item.Count > 1 ? $"{item.Name} (x{item.Count})" : item.Name, countStyle);
-        GUILayout.Label(item.Description, descStyle);
-        GUILayout.Space(6f);
-
-        GUILayout.BeginHorizontal();
-        if (item.Category == ItemCategory.WeaponOneHanded)
-        {
-            if (GUILayout.Button("В правую руку", btnStyle, GUILayout.Height(28f))) EquipFromBackpack(selectedSlot, EquipSlotType.RightHand);
-            if (GUILayout.Button("В левую руку", btnStyle, GUILayout.Height(28f))) EquipFromBackpack(selectedSlot, EquipSlotType.LeftHand);
-        }
-        else if (item.Category == ItemCategory.OffhandShield)
-        {
-            if (GUILayout.Button("В левую руку", btnStyle, GUILayout.Height(28f))) EquipFromBackpack(selectedSlot, EquipSlotType.LeftHand);
-        }
-        else if (item.Category == ItemCategory.Helmet)
-        {
-            if (GUILayout.Button("Надеть (Голова)", btnStyle, GUILayout.Height(28f))) EquipFromBackpack(selectedSlot, EquipSlotType.Head);
-        }
-        else if (item.Category == ItemCategory.Chestplate)
-        {
-            if (GUILayout.Button("Надеть (Корпус)", btnStyle, GUILayout.Height(28f))) EquipFromBackpack(selectedSlot, EquipSlotType.Chest);
-        }
-        else if (item.Category == ItemCategory.Legs)
-        {
-            if (GUILayout.Button("Надеть (Ноги)", btnStyle, GUILayout.Height(28f))) EquipFromBackpack(selectedSlot, EquipSlotType.Legs);
-        }
-        else if (item.Category == ItemCategory.Consumable)
-        {
-            if (GUILayout.Button("Использовать", btnStyle, GUILayout.Height(28f))) UseItem(selectedSlot);
-        }
-
-        if (GUILayout.Button("Выбросить 1", btnStyle, GUILayout.Height(28f))) DropOne(selectedSlot);
-        GUILayout.EndHorizontal();
-    }
-
-    private void EnsureStyles()
-    {
-        if (windowStyle != null) return;
-
-        bgTex = MakeTex(new Color(0.09f, 0.1f, 0.13f, 0.96f));
-        slotTex = MakeTex(new Color(0.16f, 0.18f, 0.22f, 1f));
-        slotSelectedTex = MakeTex(new Color(0.28f, 0.36f, 0.48f, 1f));
-        equipTex = MakeTex(new Color(0.14f, 0.17f, 0.21f, 1f));
-        btnTex = MakeTex(new Color(0.22f, 0.25f, 0.31f, 1f));
-
-        windowStyle = new GUIStyle(GUI.skin.box) { normal = { background = bgTex }, padding = new RectOffset(16, 16, 14, 16) };
-        titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-        sectionStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, normal = { textColor = new Color(0.75f, 0.82f, 0.92f) } };
-        slotStyle = new GUIStyle(GUI.skin.button) { fontSize = 11, alignment = TextAnchor.MiddleCenter, wordWrap = true, normal = { background = slotTex, textColor = Color.white }, hover = { background = slotSelectedTex, textColor = Color.white } };
-        selectedSlotStyle = new GUIStyle(slotStyle) { normal = { background = slotSelectedTex, textColor = Color.white } };
-        equipSlotStyle = new GUIStyle(GUI.skin.button) { fontSize = 11, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(10, 8, 4, 4), normal = { background = equipTex, textColor = Color.white }, hover = { background = slotSelectedTex, textColor = Color.white } };
-        countStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, normal = { textColor = Color.white } };
-        descStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true, normal = { textColor = new Color(0.75f, 0.78f, 0.84f) } };
-        btnStyle = new GUIStyle(GUI.skin.button) { fontSize = 12, fontStyle = FontStyle.Bold, normal = { background = btnTex, textColor = Color.white } };
-    }
-
-    private static Texture2D MakeTex(Color c)
-    {
-        Texture2D t = new Texture2D(1, 1);
-        t.SetPixel(0, 0, c);
-        t.Apply();
-        return t;
-    }
+        EquipSlotType.Head => "Голова",
+        EquipSlotType.Shoulders => "Плечи",
+        EquipSlotType.Chest => "Корпус",
+        EquipSlotType.Hands => "Перчатки",
+        EquipSlotType.Waist => "Пояс",
+        EquipSlotType.Legs => "Ноги",
+        EquipSlotType.Feet => "Ботинки",
+        EquipSlotType.Back => "Плащ",
+        EquipSlotType.Neck => "Амулет",
+        EquipSlotType.Ring1 => "Кольцо 1",
+        EquipSlotType.Ring2 => "Кольцо 2",
+        EquipSlotType.Artifact1 => "Артефакт 1",
+        EquipSlotType.Artifact2 => "Артефакт 2",
+        EquipSlotType.RightHand => "Правая рука",
+        EquipSlotType.LeftHand => "Левая рука",
+        _ => "Неизвестно"
+    };
 }

@@ -39,7 +39,7 @@ public class PlayerCamera : MonoBehaviour
     private bool isFirstPerson = true;
 
     private static readonly Vector3 OverviewPosition = new Vector3(0f, 14f, -14f);
-    private static readonly Quaternion OverviewRotation = Quaternion.Euler(45f, 0f, 0f);
+    private static readonly Quaternion OverviewRotation = Quaternion.Euler(25f, 0f, 0f);
 
     public bool IsFirstPerson => isFirstPerson;
     public static bool IsPointerOverIMGUI { get; set; }
