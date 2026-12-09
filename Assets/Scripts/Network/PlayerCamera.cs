@@ -6,33 +6,38 @@ using UnityEngine.InputSystem;
 [DefaultExecutionOrder(100)]
 public class PlayerCamera : MonoBehaviour
 {
-    [Header("Режим от третьего лица (Орбита)")]
-    [SerializeField] private float distance = 10f;
-    [SerializeField] private float minDistance = 4f;
-    [SerializeField] private float maxDistance = 18f;
-    [SerializeField] private float minPitch = 8f;
+    [Header("Третье лицо (Орбита)")]
+    [SerializeField] private float distance = 4.5f;
+    [SerializeField] private float minDistance = 1.8f;
+    [SerializeField] private float maxDistance = 10f;
+    [SerializeField] private float zoomStep = 0.6f;
+    [SerializeField] private float zoomSmoothness = 14f;
+    [SerializeField] private float minPitch = -15f;
     [SerializeField] private float maxPitch = 75f;
-    [SerializeField] private float defaultPitch = 32f;
-    [SerializeField] private Vector3 thirdPersonOffset = new Vector3(0f, 1.1f, 0f);
+    [SerializeField] private float defaultPitch = 20f;
+    [SerializeField] private Vector3 thirdPersonOffset = new Vector3(0f, 1.35f, 0f);
 
-    [Header("Режим от первого лица (Привязка к кости головы)")]
-    [SerializeField] private Vector3 headEyeOffset = new Vector3(0f, 0.10f, 0.16f);
-    [Range(0f, 1f)]
-    [SerializeField] private float headRotationInfluence = 0.35f;
+    [Header("Первое лицо (Голова)")]
+    [SerializeField] private Vector3 headEyeOffset = new Vector3(0f, 0.12f, 0.22f);
+    [Range(0f, 0.25f)]
+    [SerializeField] private float headRotationInfluence = 0.06f;
+    [SerializeField] private float fpNearClip = 0.18f;
+    [SerializeField] private float tpNearClip = 0.05f;
     [SerializeField] private float fpMinPitch = -85f;
     [SerializeField] private float fpMaxPitch = 85f;
 
-    [Header("Управление")]
-    [SerializeField] private float zoomSensitivity = 0.01f;
-
-    [Header("Сглаживание и коллизии")]
-    [SerializeField] private float followSmoothness = 12f;
+    [Header("Общие настройки")]
+    [SerializeField] private float followSmoothness = 15f;
     [SerializeField] private LayerMask collisionMask = ~0;
     [SerializeField] private float cameraRadius = 0.25f;
 
+    private Camera cachedCam;
     private PlayerController target;
-    private Renderer[] targetRenderers;
+    private PlayerInventory targetInventory;
     private Transform targetHeadBone;
+
+    private float targetDistance;
+    private float currentDistance;
     private float yaw;
     private float pitch;
     private bool cursorLocked;
@@ -47,14 +52,9 @@ public class PlayerCamera : MonoBehaviour
 
     private void Awake()
     {
+        cachedCam = GetComponent<Camera>();
         pitch = isFirstPerson ? 0f : defaultPitch;
-        yaw = 0f;
-
-        Camera cam = GetComponent<Camera>();
-        if (cam != null)
-        {
-            cam.nearClipPlane = 0.02f;
-        }
+        targetDistance = currentDistance = Mathf.Clamp(distance, minDistance, maxDistance);
     }
 
     private void Start()
@@ -66,7 +66,7 @@ public class PlayerCamera : MonoBehaviour
     private void OnDisable()
     {
         SetCursorLocked(false);
-        SetTargetVisualsVisible(true);
+        ClearTarget();
     }
 
     public void OnInventoryClosed()
@@ -75,46 +75,44 @@ public class PlayerCamera : MonoBehaviour
         SetCursorLocked(true);
     }
 
+    private bool wasTargetDead;
+
     private void LateUpdate()
     {
-        NetworkManager networkManager = NetworkManager.Singleton;
-        bool inSession = networkManager != null && networkManager.IsListening;
-
-        if (!inSession)
+        NetworkManager nm = NetworkManager.Singleton;
+        if (nm == null || !nm.IsListening)
         {
-            if (target != null)
-            {
-                SetTargetVisualsVisible(true);
-                target = null;
-                targetRenderers = null;
-                targetHeadBone = null;
-            }
+            if (target != null) ClearTarget();
             if (cursorLocked) SetCursorLocked(false);
+            wasTargetDead = false;
             ShowOverview();
             return;
         }
 
         if (target == null)
         {
-            target = FindLocalPlayer();
-            if (target != null)
+            AcquireLocalPlayer();
+            if (target == null)
             {
-                targetRenderers = target.GetComponentsInChildren<Renderer>(true);
-                targetHeadBone = FindHeadBone(target.transform);
-                SetTargetVisualsVisible(!isFirstPerson);
-                SetCursorLocked(true);
+                ShowOverview();
+                return;
             }
         }
 
-        if (target == null)
+        if (target.IsDead)
         {
-            ShowOverview();
+            wasTargetDead = true;
+            if (cursorLocked || Cursor.lockState != CursorLockMode.None || !Cursor.visible)
+                SetCursorLocked(false);
+
+            FollowTarget();
             return;
         }
 
-        if (targetHeadBone == null)
+        if (wasTargetDead)
         {
-            targetHeadBone = FindHeadBone(target.transform);
+            wasTargetDead = false;
+            if (!IsInventoryOpen) SetCursorLocked(true);
         }
 
         HandleShortcuts();
@@ -122,74 +120,94 @@ public class PlayerCamera : MonoBehaviour
         if (cursorLocked && !IsInventoryOpen)
         {
             if (Application.isFocused && Cursor.lockState != CursorLockMode.Locked)
-            {
                 Cursor.lockState = CursorLockMode.Locked;
-            }
             if (Cursor.visible)
-            {
                 Cursor.visible = false;
-            }
 
             HandleLook();
         }
 
         FollowTarget();
     }
+
+
+    private void AcquireLocalPlayer()
+    {
+        NetworkManager nm = NetworkManager.Singleton;
+        if (nm == null || nm.LocalClient == null || nm.LocalClient.PlayerObject == null) return;
+
+        target = nm.LocalClient.PlayerObject.GetComponent<PlayerController>();
+        if (target == null) return;
+
+        targetHeadBone = FindHeadBone(target.transform);
+        targetInventory = target.GetComponent<PlayerInventory>();
+        if (targetInventory != null)
+        {
+            targetInventory.OnInventoryChanged += OnEquipmentUpdated;
+        }
+
+        ApplyViewModeState();
+        SetCursorLocked(true);
+    }
+
+    private void ClearTarget()
+    {
+        if (targetInventory != null)
+        {
+            targetInventory.OnInventoryChanged -= OnEquipmentUpdated;
+            targetInventory = null;
+        }
+
+        SetHeadVisualsVisible(true);
+        target = null;
+        targetHeadBone = null;
+    }
+
+    public void OnEquipmentUpdated()
+    {
+        if (isFirstPerson) SetHeadVisualsVisible(false);
+    }
     private void HandleShortcuts()
     {
-        Keyboard keyboard = Keyboard.current;
-        if (keyboard != null)
+        Keyboard kb = Keyboard.current;
+        if (kb != null)
         {
-            if (keyboard.escapeKey.wasPressedThisFrame)
+            if (kb.escapeKey.wasPressedThisFrame)
             {
                 if (IsInventoryOpen)
                 {
-                    if (target != null && target.TryGetComponent(out PlayerInventory inv))
-                    {
-                        inv.SetOpen(false);
-                    }
-                    else
-                    {
-                        OnInventoryClosed();
-                    }
+                    if (targetInventory != null) targetInventory.SetOpen(false);
+                    else OnInventoryClosed();
                     return;
                 }
-
                 SetCursorLocked(!cursorLocked);
             }
 
-            if (keyboard.f5Key.wasPressedThisFrame && !IsInventoryOpen)
+            if (kb.f5Key.wasPressedThisFrame && !IsInventoryOpen)
             {
-                ToggleViewMode();
+                isFirstPerson = !isFirstPerson;
+                ApplyViewModeState();
             }
         }
 
         Mouse mouse = Mouse.current;
-        if (!cursorLocked && !IsInventoryOpen && mouse != null && mouse.leftButton.wasPressedThisFrame)
+        bool isPlayerDead = target != null && target.IsDead;
+        if (!cursorLocked && !IsInventoryOpen && !isPlayerDead && mouse != null && mouse.leftButton.wasPressedThisFrame)
         {
             if ((EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) || IsPointerOverIMGUI)
-            {
                 return;
-            }
 
             SetCursorLocked(true);
         }
     }
 
-    private void ToggleViewMode()
+    private void ApplyViewModeState()
     {
-        isFirstPerson = !isFirstPerson;
+        pitch = isFirstPerson
+            ? Mathf.Clamp(pitch, fpMinPitch, fpMaxPitch)
+            : Mathf.Clamp(pitch, minPitch, maxPitch);
 
-        if (isFirstPerson)
-        {
-            pitch = Mathf.Clamp(pitch, fpMinPitch, fpMaxPitch);
-            SetTargetVisualsVisible(false);
-        }
-        else
-        {
-            pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
-            SetTargetVisualsVisible(true);
-        }
+        SetHeadVisualsVisible(!isFirstPerson);
     }
 
     private void HandleLook()
@@ -205,56 +223,56 @@ public class PlayerCamera : MonoBehaviour
         if (isFirstPerson)
         {
             pitch = Mathf.Clamp(pitch, fpMinPitch, fpMaxPitch);
+            return;
         }
-        else
-        {
-            pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
 
-            float scroll = mouse.scroll.ReadValue().y;
-            if (Mathf.Abs(scroll) > 0.01f)
-            {
-                distance = Mathf.Clamp(distance - scroll * zoomSensitivity, minDistance, maxDistance);
-            }
+        pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+        float scroll = mouse.scroll.ReadValue().y;
+        if (Mathf.Abs(scroll) > 0.01f)
+        {
+            targetDistance = Mathf.Clamp(targetDistance - Mathf.Sign(scroll) * zoomStep, minDistance, maxDistance);
         }
     }
 
     private void FollowTarget()
     {
-        Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
+        Quaternion lookRotation = Quaternion.Euler(pitch, yaw, 0f);
 
         if (isFirstPerson)
         {
             if (targetHeadBone != null)
             {
-                transform.position = targetHeadBone.TransformPoint(headEyeOffset);
+                Quaternion flatYaw = Quaternion.Euler(0f, yaw, 0f);
+                transform.position = targetHeadBone.position
+                    + Vector3.up * headEyeOffset.y
+                    + (flatYaw * Vector3.forward) * headEyeOffset.z
+                    + (flatYaw * Vector3.right) * headEyeOffset.x;
 
-                Quaternion headDeltaFromBody = Quaternion.Inverse(target.transform.rotation) * targetHeadBone.rotation;
-                Quaternion dampedHeadTilt = Quaternion.Slerp(Quaternion.identity, headDeltaFromBody, headRotationInfluence);
-
-                transform.rotation = dampedHeadTilt * rotation;
+                Quaternion headDelta = Quaternion.Inverse(target.transform.rotation) * targetHeadBone.rotation;
+                float headPitchDelta = Mathf.DeltaAngle(0f, headDelta.eulerAngles.x) * headRotationInfluence;
+                transform.rotation = Quaternion.Euler(pitch + headPitchDelta, yaw, 0f);
             }
             else
             {
                 transform.position = target.transform.position + Vector3.up * 1.56f;
-                transform.rotation = rotation;
+                transform.rotation = lookRotation;
             }
             return;
         }
 
+        currentDistance = Mathf.Lerp(currentDistance, targetDistance, 1f - Mathf.Exp(-zoomSmoothness * Time.deltaTime));
         Vector3 focus = target.transform.position + thirdPersonOffset;
-        Vector3 direction = -(rotation * Vector3.forward);
+        Vector3 direction = -(lookRotation * Vector3.forward);
 
-        float actualDistance = distance;
-        if (Physics.SphereCast(focus, cameraRadius, direction, out RaycastHit hit, distance, collisionMask, QueryTriggerInteraction.Ignore))
+        float actualDistance = currentDistance;
+        if (Physics.SphereCast(focus, cameraRadius, direction, out RaycastHit hit, currentDistance, collisionMask, QueryTriggerInteraction.Ignore))
         {
-            actualDistance = Mathf.Max(hit.distance - 0.1f, 0.5f);
+            actualDistance = Mathf.Max(hit.distance - 0.1f, 0.4f);
         }
 
-        Vector3 desiredPosition = focus + direction * actualDistance;
-
         float t = 1f - Mathf.Exp(-followSmoothness * Time.deltaTime);
-        transform.position = Vector3.Lerp(transform.position, desiredPosition, t);
-        transform.rotation = Quaternion.Slerp(transform.rotation, rotation, t);
+        transform.position = Vector3.Lerp(transform.position, focus + direction * actualDistance, t);
+        transform.rotation = Quaternion.Slerp(transform.rotation, lookRotation, t);
     }
 
     private void ShowOverview()
@@ -264,29 +282,24 @@ public class PlayerCamera : MonoBehaviour
         transform.rotation = Quaternion.Slerp(transform.rotation, OverviewRotation, t);
     }
 
-    private void SetTargetVisualsVisible(bool visible)
+    private void SetHeadVisualsVisible(bool visible)
     {
-        if (targetHeadBone != null)
+        if (cachedCam != null)
         {
-            targetHeadBone.localScale = Vector3.one;
+            cachedCam.nearClipPlane = visible ? tpNearClip : fpNearClip;
         }
 
-        if (targetRenderers == null) return;
-        foreach (Renderer r in targetRenderers)
-        {
-            if (r != null) r.enabled = true;
-        }
-    }
+        if (targetHeadBone == null) return;
 
-    private PlayerController FindLocalPlayer()
-    {
-        NetworkManager nm = NetworkManager.Singleton;
-        if (nm != null && nm.LocalClient != null && nm.LocalClient.PlayerObject != null)
+        targetHeadBone.localScale = Vector3.one;
+        foreach (Renderer r in targetHeadBone.GetComponentsInChildren<Renderer>(true))
         {
-            return nm.LocalClient.PlayerObject.GetComponent<PlayerController>();
+            if (r == null) continue;
+            r.enabled = true;
+            r.shadowCastingMode = visible
+                ? UnityEngine.Rendering.ShadowCastingMode.On
+                : UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
         }
-
-        return null;
     }
 
     private void SetCursorLocked(bool locked)
@@ -307,10 +320,7 @@ public class PlayerCamera : MonoBehaviour
 
         foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
         {
-            if (child.name.ToLowerInvariant().Contains("head"))
-            {
-                return child;
-            }
+            if (child.name.ToLowerInvariant().Contains("head")) return child;
         }
         return null;
     }

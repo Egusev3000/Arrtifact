@@ -20,7 +20,7 @@ MonoBehaviour:
   isStackable: 0
   maxStack: 1
   sellPrice: 1
-  worldVisualPrefab: {fileID: 0}
+  worldVisualPrefab: {fileID: 5096797749881093665, guid: c7349441bb611af45ad4757004d4542b, type: 3}
   allowedSlots: 24576
   isTwoHanded: 0
   damage: 28

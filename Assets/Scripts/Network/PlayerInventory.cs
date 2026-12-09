@@ -99,7 +99,24 @@ public class PlayerInventory : MonoBehaviour
     private void Awake()
     {
         ui = GetComponent<PlayerInventoryUI>() ?? gameObject.AddComponent<PlayerInventoryUI>();
+        OnInventoryChanged += SyncArtifactsToServer;
     }
+
+    private void OnDestroy()
+    {
+        OnInventoryChanged -= SyncArtifactsToServer;
+    }
+
+    private void SyncArtifactsToServer()
+    {
+        if (TryGetComponent(out PlayerController pc) && pc.IsOwner && pc.IsSpawned)
+        {
+            string art1 = equipped[(int)EquipSlotType.Artifact1].ItemId ?? string.Empty;
+            string art2 = equipped[(int)EquipSlotType.Artifact2].ItemId ?? string.Empty;
+            pc.SyncArtifactsServerRpc(art1, art2);
+        }
+    }
+
 
     private void Start()
     {
@@ -108,8 +125,10 @@ public class PlayerInventory : MonoBehaviour
 
     public void SetOpen(bool open)
     {
+        if (open && TryGetComponent(out PlayerController pc) && pc.IsDead) return;
         if (ui != null) ui.SetOpen(open);
     }
+
 
     private void ApplyStarterLoadout()
     {
@@ -371,4 +390,16 @@ public class PlayerInventory : MonoBehaviour
         EquipSlotType.LeftHand => "Левая рука",
         _ => "Неизвестно"
     };
+
+    public void ClearEquipSlotLocal(EquipSlotType slot)
+    {
+        if (slot == EquipSlotType.None) return;
+        int eqIdx = (int)slot;
+        if (!equipped[eqIdx].IsEmpty)
+        {
+            equipped[eqIdx] = default;
+            OnInventoryChanged?.Invoke();
+        }
+    }
+
 }

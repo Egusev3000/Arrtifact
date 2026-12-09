@@ -19,3 +19,9 @@ MonoBehaviour:
   - itemId: helmet_1
     count: 1
     autoEquip: 0
+  - itemId: sword_2
+    count: 1
+    autoEquip: 0
+  - itemId: chest_1
+    count: 1
+    autoEquip: 0

@@ -3,7 +3,7 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-[RequireComponent(typeof(NetworkObject))]
+[RequireComponent(typeof(NetworkObject), typeof(Rigidbody))]
 public class WorldItem : NetworkBehaviour
 {
     public readonly NetworkVariable<FixedString64Bytes> ItemId = new NetworkVariable<FixedString64Bytes>();
@@ -11,57 +11,47 @@ public class WorldItem : NetworkBehaviour
 
     private static WorldItem hoveredItem;
     private static GUIStyle promptStyle;
+    private static Material sharedOutlineMaterial;
 
+    private Rigidbody rb;
     private Renderer sphereRenderer;
     private GameObject customVisualInstance;
-    private float baseY;
+    private readonly System.Collections.Generic.List<GameObject> outlineParts = new();
 
+    private bool wasHighlighted;
+
+    private static readonly int OutlineColorId = Shader.PropertyToID("_OutlineColor");
     private static GameObject cachedPrefab;
+
+    private void Awake()
+    {
+        rb = GetComponent<Rigidbody>();
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void RegisterPrefabOnLoad()
     {
         NetworkManager nm = NetworkManager.Singleton;
-        if (nm != null)
-        {
-            EnsurePrefabRegistered(nm);
-        }
+        if (nm != null) EnsurePrefabRegistered(nm);
     }
 
     private static GameObject EnsurePrefabRegistered(NetworkManager nm)
     {
-        if (cachedPrefab == null)
-        {
-            cachedPrefab = Resources.Load<GameObject>("WorldItem");
-        }
-
+        if (cachedPrefab == null) cachedPrefab = Resources.Load<GameObject>("WorldItem");
         if (cachedPrefab == null || nm == null || nm.NetworkConfig == null) return null;
 
-        bool alreadyRegistered = false;
         foreach (NetworkPrefab np in nm.NetworkConfig.Prefabs.Prefabs)
         {
-            if (np.Prefab == cachedPrefab)
-            {
-                alreadyRegistered = true;
-                break;
-            }
+            if (np.Prefab == cachedPrefab) return cachedPrefab;
         }
 
-        if (!alreadyRegistered)
-        {
-            nm.AddNetworkPrefab(cachedPrefab);
-        }
-
+        nm.AddNetworkPrefab(cachedPrefab);
         return cachedPrefab;
     }
 
     public static void SpawnInWorld(Vector3 position, string itemId, int count)
     {
-        if (string.IsNullOrWhiteSpace(itemId))
-        {
-            Debug.LogWarning("[Arrtifact] Попытка заспавнить WorldItem с пустым itemId.");
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(itemId)) return;
 
         NetworkManager nm = NetworkManager.Singleton;
         if (nm == null || !nm.IsServer) return;
@@ -73,25 +63,36 @@ public class WorldItem : NetworkBehaviour
             return;
         }
 
-        GameObject instance = Instantiate(prefab, position, Quaternion.identity);
+        Quaternion spawnRot = Quaternion.Euler(Random.Range(-25f, 25f), Random.Range(0f, 360f), Random.Range(-25f, 25f));
+        GameObject instance = Instantiate(prefab, position, spawnRot);
+
         NetworkObject netObj = instance.GetComponent<NetworkObject>();
         netObj.Spawn(true);
 
         WorldItem worldItem = instance.GetComponent<WorldItem>();
         worldItem.ItemId.Value = itemId.Trim();
         worldItem.ItemCount.Value = Mathf.Max(1, count);
+
+        if (instance.TryGetComponent(out Rigidbody itemRb))
+        {
+            Vector3 tossDir = (Vector3.up * 1.3f + new Vector3(Random.Range(-0.6f, 0.6f), 0f, Random.Range(-0.6f, 0.6f))).normalized;
+            itemRb.AddForce(tossDir * 3.2f, ForceMode.Impulse);
+            itemRb.AddTorque(Random.insideUnitSphere * 1.5f, ForceMode.Impulse);
+        }
     }
 
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
-        baseY = transform.position.y;
+
+        if (rb != null)
+        {
+            rb.isKinematic = !IsServer;
+            rb.useGravity = IsServer;
+        }
 
         Transform visual = transform.Find("SphereVisual");
-        if (visual != null)
-        {
-            sphereRenderer = visual.GetComponent<Renderer>();
-        }
+        if (visual != null) sphereRenderer = visual.GetComponent<Renderer>();
 
         UpdateWorldVisual(ItemId.Value.ToString());
         ItemId.OnValueChanged += (_, newId) => UpdateWorldVisual(newId.ToString());
@@ -99,6 +100,14 @@ public class WorldItem : NetworkBehaviour
 
     private void UpdateWorldVisual(string itemId)
     {
+        wasHighlighted = false;
+
+        foreach (GameObject part in outlineParts)
+        {
+            if (part != null) Destroy(part);
+        }
+        outlineParts.Clear();
+
         if (customVisualInstance != null)
         {
             Destroy(customVisualInstance);
@@ -106,31 +115,160 @@ public class WorldItem : NetworkBehaviour
         }
 
         Transform defaultSphere = transform.Find("SphereVisual");
+        Collider sphereCollider = defaultSphere != null ? defaultSphere.GetComponent<Collider>() : null;
+
         ItemData data = ItemDatabase.Get(itemId);
-
-        if (data != null && sphereRenderer != null)
-        {
-            sphereRenderer.material.color = data.iconColor;
-        }
-
-        if (data == null || data.worldVisualPrefab == null)
-        {
-            if (defaultSphere != null) defaultSphere.gameObject.SetActive(true);
-            return;
-        }
+        bool hasCustomPrefab = data != null && data.worldVisualPrefab != null;
 
         if (defaultSphere != null)
         {
-            defaultSphere.gameObject.SetActive(false);
+            defaultSphere.gameObject.SetActive(!hasCustomPrefab);
+            if (sphereCollider != null) sphereCollider.enabled = !hasCustomPrefab;
+
+            if (!hasCustomPrefab && data != null && sphereRenderer != null)
+            {
+                sphereRenderer.material.color = data.iconColor;
+            }
         }
 
-        customVisualInstance = Instantiate(data.worldVisualPrefab, transform, false);
-        customVisualInstance.transform.localPosition = Vector3.zero;
-        customVisualInstance.transform.localRotation = Quaternion.identity;
-
-        foreach (Collider col in customVisualInstance.GetComponentsInChildren<Collider>())
+        GameObject visualRoot;
+        if (!hasCustomPrefab)
         {
-            Destroy(col);
+            visualRoot = defaultSphere != null ? defaultSphere.gameObject : gameObject;
+        }
+        else
+        {
+            customVisualInstance = Instantiate(data.worldVisualPrefab, transform, false);
+            customVisualInstance.transform.localPosition = Vector3.zero;
+            customVisualInstance.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+
+            Collider[] existingColliders = customVisualInstance.GetComponentsInChildren<Collider>(true);
+            if (existingColliders.Length == 0)
+            {
+                AddAutoCollider(customVisualInstance);
+            }
+            else
+            {
+                foreach (Collider col in existingColliders)
+                {
+                    col.enabled = true;
+                    col.isTrigger = false;
+                    if (col is MeshCollider meshCol) meshCol.convex = true;
+                }
+            }
+
+            visualRoot = customVisualInstance;
+        }
+
+        if (rb != null && IsServer)
+        {
+            Physics.SyncTransforms();
+            rb.ResetCenterOfMass();
+            rb.ResetInertiaTensor();
+            rb.WakeUp();
+        }
+
+        Color outlineColor = data != null ? data.iconColor : new Color(1f, 0.85f, 0.35f);
+        BuildOutlineShell(visualRoot, outlineColor);
+    }
+
+
+    private static void AddAutoCollider(GameObject target)
+    {
+        MeshFilter[] meshFilters = target.GetComponentsInChildren<MeshFilter>(true);
+        if (meshFilters.Length == 0)
+        {
+            target.AddComponent<SphereCollider>().radius = 0.25f;
+            return;
+        }
+
+        Bounds localBounds = new Bounds();
+        bool hasBounds = false;
+
+        foreach (MeshFilter mf in meshFilters)
+        {
+            if (mf.sharedMesh == null) continue;
+
+            Bounds meshBounds = mf.sharedMesh.bounds;
+            // Переводим вершины локального AABB меша в пространство target
+            Vector3 min = meshBounds.min;
+            Vector3 max = meshBounds.max;
+
+            Vector3[] corners = new Vector3[8]
+            {
+            new(min.x, min.y, min.z), new(max.x, min.y, min.z),
+            new(min.x, max.y, min.z), new(max.x, max.y, min.z),
+            new(min.x, min.y, max.z), new(max.x, min.y, max.z),
+            new(min.x, max.y, max.z), new(max.x, max.y, max.z)
+            };
+
+            foreach (Vector3 c in corners)
+            {
+                Vector3 worldPoint = mf.transform.TransformPoint(c);
+                Vector3 localPoint = target.transform.InverseTransformPoint(worldPoint);
+
+                if (!hasBounds)
+                {
+                    localBounds = new Bounds(localPoint, Vector3.zero);
+                    hasBounds = true;
+                }
+                else
+                {
+                    localBounds.Encapsulate(localPoint);
+                }
+            }
+        }
+
+        if (!hasBounds)
+        {
+            target.AddComponent<SphereCollider>().radius = 0.25f;
+            return;
+        }
+
+        BoxCollider box = target.AddComponent<BoxCollider>();
+        box.center = localBounds.center;
+        box.size = Vector3.Max(localBounds.size, Vector3.one * 0.02f);
+    }
+
+    private void BuildOutlineShell(GameObject sourceRoot, Color outlineColor)
+    {
+        if (sourceRoot == null) return;
+
+        if (sharedOutlineMaterial == null)
+        {
+            Shader outlineShader = Shader.Find("Arrtifact/ItemOutline");
+            if (outlineShader != null)
+            {
+                sharedOutlineMaterial = new Material(outlineShader);
+            }
+        }
+
+        if (sharedOutlineMaterial == null) return;
+
+        MaterialPropertyBlock block = new MaterialPropertyBlock();
+        block.SetColor(OutlineColorId, outlineColor);
+
+        foreach (MeshFilter mf in sourceRoot.GetComponentsInChildren<MeshFilter>(false))
+        {
+            if (mf.sharedMesh == null) continue;
+
+            GameObject part = new GameObject(mf.name + "_Outline");
+            part.transform.SetParent(mf.transform, false);
+            part.transform.localPosition = Vector3.zero;
+            part.transform.localRotation = Quaternion.identity;
+            part.transform.localScale = Vector3.one;
+
+            MeshFilter outMf = part.AddComponent<MeshFilter>();
+            outMf.sharedMesh = mf.sharedMesh;
+
+            MeshRenderer outMr = part.AddComponent<MeshRenderer>();
+            outMr.sharedMaterial = sharedOutlineMaterial;
+            outMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            outMr.receiveShadows = false;
+            outMr.SetPropertyBlock(block);
+
+            part.SetActive(false);
+            outlineParts.Add(part);
         }
     }
 
@@ -138,12 +276,17 @@ public class WorldItem : NetworkBehaviour
     {
         if (!IsSpawned) return;
 
-        transform.Rotate(Vector3.up, 75f * Time.deltaTime, Space.World);
-        Vector3 pos = transform.position;
-        pos.y = baseY + Mathf.Sin(Time.time * 3f) * 0.08f;
-        transform.position = pos;
+        bool isHovered = hoveredItem == this && !PlayerCamera.IsInventoryOpen && Cursor.lockState == CursorLockMode.Locked;
+        if (isHovered != wasHighlighted)
+        {
+            foreach (GameObject part in outlineParts)
+            {
+                if (part != null) part.SetActive(isHovered);
+            }
+            wasHighlighted = isHovered;
+        }
 
-        if (hoveredItem == this && !PlayerCamera.IsInventoryOpen && Cursor.lockState == CursorLockMode.Locked)
+        if (isHovered)
         {
             Keyboard kb = Keyboard.current;
             if (kb != null && kb.fKey.wasPressedThisFrame)
@@ -152,6 +295,7 @@ public class WorldItem : NetworkBehaviour
             }
         }
     }
+
 
     private void LateUpdate()
     {
@@ -192,10 +336,7 @@ public class WorldItem : NetworkBehaviour
         if (nm == null || nm.LocalClient == null || nm.LocalClient.PlayerObject == null) return;
 
         PlayerInventory inv = nm.LocalClient.PlayerObject.GetComponent<PlayerInventory>();
-        if (inv != null)
-        {
-            inv.RequestPickupItem(this);
-        }
+        if (inv != null) inv.RequestPickupItem(this);
     }
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]

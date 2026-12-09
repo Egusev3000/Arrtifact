@@ -18,6 +18,9 @@ public class PlayerEquipmentVisuals : NetworkBehaviour
 
     private PlayerInventory localInventory;
     private PlayerCombat combat;
+    private Vector3 leftHandBaseLocalPos;
+
+    private static readonly Vector3 BlockOffset = new(0.18f, 0.12f, 0.15f);
 
     public bool HasShieldEquipped =>
         ItemDatabase.Get(LeftHandItemId.Value.ToString()) is EquipmentItemData eq && eq.defense > 0f;
@@ -34,17 +37,11 @@ public class PlayerEquipmentVisuals : NetworkBehaviour
         CacheSkeletonBones();
         HideEditorPreviews();
 
-        RightHandItemId.OnValueChanged += (_, v) => RebuildVisual(PlayerInventory.EquipSlotType.RightHand, v.ToString());
-        LeftHandItemId.OnValueChanged += (_, v) => RebuildVisual(PlayerInventory.EquipSlotType.LeftHand, v.ToString());
-        HeadItemId.OnValueChanged += (_, v) => RebuildVisual(PlayerInventory.EquipSlotType.Head, v.ToString());
-        ChestItemId.OnValueChanged += (_, v) => RebuildVisual(PlayerInventory.EquipSlotType.Chest, v.ToString());
-        BackItemId.OnValueChanged += (_, v) => RebuildVisual(PlayerInventory.EquipSlotType.Back, v.ToString());
-
-        RebuildVisual(PlayerInventory.EquipSlotType.RightHand, RightHandItemId.Value.ToString());
-        RebuildVisual(PlayerInventory.EquipSlotType.LeftHand, LeftHandItemId.Value.ToString());
-        RebuildVisual(PlayerInventory.EquipSlotType.Head, HeadItemId.Value.ToString());
-        RebuildVisual(PlayerInventory.EquipSlotType.Chest, ChestItemId.Value.ToString());
-        RebuildVisual(PlayerInventory.EquipSlotType.Back, BackItemId.Value.ToString());
+        BindSlot(PlayerInventory.EquipSlotType.RightHand, RightHandItemId);
+        BindSlot(PlayerInventory.EquipSlotType.LeftHand, LeftHandItemId);
+        BindSlot(PlayerInventory.EquipSlotType.Head, HeadItemId);
+        BindSlot(PlayerInventory.EquipSlotType.Chest, ChestItemId);
+        BindSlot(PlayerInventory.EquipSlotType.Back, BackItemId);
 
         if (IsOwner)
         {
@@ -68,25 +65,31 @@ public class PlayerEquipmentVisuals : NetworkBehaviour
 
     private void LateUpdate()
     {
-        // Визуальный сдвиг левой руки (щита) при активном блоке
         if (spawnedVisuals.TryGetValue(PlayerInventory.EquipSlotType.LeftHand, out GameObject leftObj) && leftObj != null)
         {
             bool blocking = combat != null && combat.IsBlocking.Value;
-            leftObj.transform.localPosition = blocking ? new Vector3(0.18f, 0.12f, 0.15f) : Vector3.zero;
+            leftObj.transform.localPosition = blocking ? leftHandBaseLocalPos + BlockOffset : leftHandBaseLocalPos;
         }
+    }
+
+    private void BindSlot(PlayerInventory.EquipSlotType slot, NetworkVariable<FixedString64Bytes> netVar)
+    {
+        netVar.OnValueChanged += (_, newId) => RebuildVisual(slot, newId.ToString());
+        RebuildVisual(slot, netVar.Value.ToString());
     }
 
     private void SyncAllFromInventory()
     {
         if (!IsOwner || localInventory == null) return;
 
-        string rHand = localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.RightHand).ItemId ?? string.Empty;
-        string lHand = localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.LeftHand).ItemId ?? string.Empty;
-        string head = localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.Head).ItemId ?? string.Empty;
-        string chest = localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.Chest).ItemId ?? string.Empty;
-        string back = localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.Back).ItemId ?? string.Empty;
-
-        SyncEquipmentServerRpc(rHand, lHand, head, chest, back, localInventory.TotalDefense);
+        SyncEquipmentServerRpc(
+            localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.RightHand).ItemId ?? string.Empty,
+            localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.LeftHand).ItemId ?? string.Empty,
+            localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.Head).ItemId ?? string.Empty,
+            localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.Chest).ItemId ?? string.Empty,
+            localInventory.GetEquipSlot(PlayerInventory.EquipSlotType.Back).ItemId ?? string.Empty,
+            localInventory.TotalDefense
+        );
     }
 
     [ServerRpc]
@@ -110,9 +113,9 @@ public class PlayerEquipmentVisuals : NetworkBehaviour
         slotBones[PlayerInventory.EquipSlotType.LeftHand] = anim.GetBoneTransform(HumanBodyBones.LeftHand);
         slotBones[PlayerInventory.EquipSlotType.Head] = anim.GetBoneTransform(HumanBodyBones.Head);
 
-        Transform chest = anim.GetBoneTransform(HumanBodyBones.UpperChest) ?? anim.GetBoneTransform(HumanBodyBones.Chest);
+        Transform chest = anim.GetBoneTransform(HumanBodyBones.Chest) ?? anim.GetBoneTransform(HumanBodyBones.UpperChest);
         slotBones[PlayerInventory.EquipSlotType.Chest] = chest;
-        slotBones[PlayerInventory.EquipSlotType.Back] = chest;
+        slotBones[PlayerInventory.EquipSlotType.Back] = anim.GetBoneTransform(HumanBodyBones.UpperChest) ?? chest;
     }
 
     private void HideEditorPreviews()
@@ -144,16 +147,22 @@ public class PlayerEquipmentVisuals : NetworkBehaviour
         slotBones.TryGetValue(slot, out Transform parentBone);
         if (parentBone == null) parentBone = transform;
 
-        ItemData data = ItemDatabase.Get(itemId);
-        if (data is EquipmentItemData eqData && eqData.equippedPrefab != null)
+        if (ItemDatabase.Get(itemId) is EquipmentItemData eqData && eqData.equippedPrefab != null)
         {
             GameObject instance = Instantiate(eqData.equippedPrefab, parentBone, false);
-            instance.transform.localPosition = Vector3.zero;
-            instance.transform.localRotation = Quaternion.identity;
 
-            foreach (Collider col in instance.GetComponentsInChildren<Collider>())
+            foreach (Collider col in instance.GetComponentsInChildren<Collider>(true))
             {
                 Destroy(col);
+            }
+
+            if (slot == PlayerInventory.EquipSlotType.LeftHand)
+            {
+                leftHandBaseLocalPos = instance.transform.localPosition;
+            }
+            else if (slot == PlayerInventory.EquipSlotType.Head && IsOwner && Camera.main != null && Camera.main.TryGetComponent(out PlayerCamera playerCam))
+            {
+                playerCam.OnEquipmentUpdated();
             }
 
             spawnedVisuals[slot] = instance;

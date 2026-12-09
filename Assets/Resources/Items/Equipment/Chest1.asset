@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00360656d5d0e2a48a06a15efa0033d0, type: 3}
+  m_Name: Chest1
+  m_EditorClassIdentifier: Assembly-CSharp::EquipmentItemData
+  itemId: chest_1
+  itemName: Chest
+  description: 
+  iconColor: {r: 1, g: 1, b: 1, a: 1}
+  icon: {fileID: 0}
+  isStackable: 0
+  maxStack: 1
+  sellPrice: 1
+  worldVisualPrefab: {fileID: 5583331305526683665, guid: 5e47c50314f13134ba4fcd7e1209f7c8, type: 3}
+  allowedSlots: 4
+  isTwoHanded: 0
+  damage: 0
+  defense: 12
+  bonusHealth: 0
+  bonusStamina: 0
+  equippedPrefab: {fileID: 5522216664736992580, guid: 5460916719e051b499c362d28cfddc63, type: 3}

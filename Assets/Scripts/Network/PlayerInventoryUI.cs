@@ -8,6 +8,10 @@ public class PlayerInventoryUI : MonoBehaviour
     private const float CellSize = 58f;
     private const float CellGap = 6f;
 
+    [Header("Кастомизация (опционально)")]
+    [SerializeField] private Font customFont;
+    [SerializeField] private Color accentColor = new Color(0.95f, 0.62f, 0.14f, 1f);
+
     private PlayerInventory inv;
     private bool isOpen;
 
@@ -22,8 +26,8 @@ public class PlayerInventoryUI : MonoBehaviour
     private Rect bagWindowRect;
     private ItemData hoveredData;
 
-    private GUIStyle panelStyle, titleStyle, subHeaderStyle, cellStyle, cellHoverStyle, cellValidStyle, cellBlockedStyle, badgeStyle, tooltipStyle, statStyle;
-    private Texture2D panelTex, cellTex, cellHoverTex, cellValidTex, cellBlockedTex, tooltipTex;
+    private GUIStyle panelStyle, cardStyle, titleStyle, subtitleStyle, subHeaderStyle, cellStyle, cellEmptyStyle, cellHoverStyle, cellValidStyle, cellBlockedStyle, badgeStyle, tooltipStyle, statLabelStyle, statValueStyle, hintStyle;
+    private Texture2D panelTex, cardTex, cellTex, cellEmptyTex, cellHoverTex, cellValidTex, cellBlockedTex, tooltipTex, accentBarTex, dividerTex;
 
     public bool IsOpen => isOpen;
 
@@ -40,11 +44,15 @@ public class PlayerInventoryUI : MonoBehaviour
     private void OnDestroy()
     {
         if (panelTex != null) Destroy(panelTex);
+        if (cardTex != null) Destroy(cardTex);
         if (cellTex != null) Destroy(cellTex);
+        if (cellEmptyTex != null) Destroy(cellEmptyTex);
         if (cellHoverTex != null) Destroy(cellHoverTex);
         if (cellValidTex != null) Destroy(cellValidTex);
         if (cellBlockedTex != null) Destroy(cellBlockedTex);
         if (tooltipTex != null) Destroy(tooltipTex);
+        if (accentBarTex != null) Destroy(accentBarTex);
+        if (dividerTex != null) Destroy(dividerTex);
     }
 
     private void Update()
@@ -65,6 +73,9 @@ public class PlayerInventoryUI : MonoBehaviour
 
     public void SetOpen(bool open)
     {
+        if (open && TryGetComponent(out PlayerController pc) && pc.IsDead)
+            return;
+
         isOpen = open;
         PlayerCamera.IsInventoryOpen = open;
         CancelDrag();
@@ -109,11 +120,11 @@ public class PlayerInventoryUI : MonoBehaviour
         Vector2 mousePos = e.mousePosition;
         hoveredData = null;
 
-        float eqW = 360f;
-        float eqH = 510f;
-        float bagW = 286f;
-        float bagH = 380f;
-        float gapBetweenWindows = 16f;
+        float eqW = 376f;
+        float eqH = 532f;
+        float bagW = 294f;
+        float bagH = 398f;
+        float gapBetweenWindows = 14f;
 
         float totalW = eqW + gapBetweenWindows + bagW;
         float startX = (Screen.width - totalW) * 0.5f;
@@ -130,15 +141,22 @@ public class PlayerInventoryUI : MonoBehaviour
         DrawTooltip(mousePos);
     }
 
+    private void DrawPanelHeader(Rect win, string title, string subtitle)
+    {
+        GUI.DrawTexture(new Rect(win.x + 18f, win.y + 16f, 4f, 30f), accentBarTex);
+        GUI.Label(new Rect(win.x + 30f, win.y + 13f, win.width - 48f, 20f), title, titleStyle);
+        GUI.Label(new Rect(win.x + 30f, win.y + 32f, win.width - 48f, 16f), subtitle, subtitleStyle);
+        GUI.DrawTexture(new Rect(win.x + 18f, win.y + 54f, win.width - 36f, 1f), dividerTex);
+    }
     private void DrawEquipmentPanel(Rect win, Event e, Vector2 mousePos)
     {
         GUI.Box(win, GUIContent.none, panelStyle);
-        GUI.Label(new Rect(win.x, win.y + 10f, win.width, 24f), "ЭКИПИРОВКА ПЕРСОНАЖА", titleStyle);
+        DrawPanelHeader(win, "ЭКИПИРОВКА", "CHARACTER LOADOUT");
 
-        float leftColX = win.x + 22f;
-        float rightColX = win.x + win.width - 22f - CellSize;
+        float leftColX = win.x + 18f;
+        float rightColX = win.x + win.width - 18f - CellSize;
         float centerX = win.x + (win.width - (CellSize * 2f + 12f)) * 0.5f;
-        float topY = win.y + 46f;
+        float topY = win.y + 66f;
         float stepY = CellSize + CellGap;
 
         DrawEquipCell(PlayerInventory.EquipSlotType.Head, new Rect(leftColX, topY + stepY * 0, CellSize, CellSize), e, mousePos);
@@ -148,7 +166,7 @@ public class PlayerInventoryUI : MonoBehaviour
         DrawEquipCell(PlayerInventory.EquipSlotType.Legs, new Rect(leftColX, topY + stepY * 4, CellSize, CellSize), e, mousePos);
         DrawEquipCell(PlayerInventory.EquipSlotType.Feet, new Rect(leftColX, topY + stepY * 5, CellSize, CellSize), e, mousePos);
 
-        float rightStepY = CellSize + 3f;
+        float rightStepY = CellSize + 4f;
         DrawEquipCell(PlayerInventory.EquipSlotType.Back, new Rect(rightColX, topY + rightStepY * 0, CellSize, CellSize), e, mousePos);
         DrawEquipCell(PlayerInventory.EquipSlotType.Neck, new Rect(rightColX, topY + rightStepY * 1, CellSize, CellSize), e, mousePos);
         DrawEquipCell(PlayerInventory.EquipSlotType.Waist, new Rect(rightColX, topY + rightStepY * 2, CellSize, CellSize), e, mousePos);
@@ -157,31 +175,43 @@ public class PlayerInventoryUI : MonoBehaviour
         DrawEquipCell(PlayerInventory.EquipSlotType.Artifact1, new Rect(rightColX, topY + rightStepY * 5, CellSize, CellSize), e, mousePos);
         DrawEquipCell(PlayerInventory.EquipSlotType.Artifact2, new Rect(rightColX, topY + rightStepY * 6, CellSize, CellSize), e, mousePos);
 
-        float statsY = topY + 8f;
-        GUI.Label(new Rect(win.x + 92f, statsY, 176f, 20f), "ХАРАКТЕРИСТИКИ", subHeaderStyle);
-        GUI.Label(new Rect(win.x + 92f, statsY + 24f, 176f, 20f), $"Урон (осн.): {inv.MainHandDamage:0}", statStyle);
-        if (inv.OffHandDamage > 0f)
-            GUI.Label(new Rect(win.x + 92f, statsY + 44f, 176f, 20f), $"Урон (лев.): {inv.OffHandDamage:0}", statStyle);
-        GUI.Label(new Rect(win.x + 92f, statsY + 64f, 176f, 20f), $"Защита: {inv.TotalDefense:0}", statStyle);
-        if (inv.TotalBonusHealth > 0f)
-            GUI.Label(new Rect(win.x + 92f, statsY + 84f, 176f, 20f), $"Бонус HP: +{inv.TotalBonusHealth:0}", statStyle);
-        if (inv.TotalBonusStamina > 0f)
-            GUI.Label(new Rect(win.x + 92f, statsY + 104f, 176f, 20f), $"Стамина: +{inv.TotalBonusStamina:0}", statStyle);
+        float cardX = win.x + 88f;
+        float cardW = win.width - 176f;
+        Rect statsCard = new Rect(cardX, topY, cardW, 174f);
+        GUI.Box(statsCard, GUIContent.none, cardStyle);
 
-        float weaponsY = topY + stepY * 4.2f;
-        GUI.Label(new Rect(win.x + 92f, weaponsY - 22f, 176f, 20f), "ОРУЖИЕ", subHeaderStyle);
+        GUI.Label(new Rect(cardX + 10f, topY + 8f, cardW - 20f, 18f), "ХАРАКТЕРИСТИКИ", subHeaderStyle);
+        float rowY = topY + 32f;
+        DrawStatRow(cardX, cardW, ref rowY, "Урон (осн.)", $"{inv.MainHandDamage:0}");
+        if (inv.OffHandDamage > 0f)
+            DrawStatRow(cardX, cardW, ref rowY, "Урон (лев.)", $"{inv.OffHandDamage:0}");
+        DrawStatRow(cardX, cardW, ref rowY, "Защита", $"{inv.TotalDefense:0}");
+        if (inv.TotalBonusHealth > 0f)
+            DrawStatRow(cardX, cardW, ref rowY, "Бонус HP", $"+{inv.TotalBonusHealth:0}");
+        if (inv.TotalBonusStamina > 0f)
+            DrawStatRow(cardX, cardW, ref rowY, "Стамина", $"+{inv.TotalBonusStamina:0}");
+
+        float weaponsY = topY + stepY * 4.35f;
+        GUI.Label(new Rect(cardX, weaponsY - 22f, cardW, 18f), "ОРУЖИЕ В РУКАХ", subHeaderStyle);
         DrawEquipCell(PlayerInventory.EquipSlotType.RightHand, new Rect(centerX, weaponsY, CellSize, CellSize), e, mousePos);
         DrawEquipCell(PlayerInventory.EquipSlotType.LeftHand, new Rect(centerX + CellSize + 12f, weaponsY, CellSize, CellSize), e, mousePos);
+    }
+
+    private void DrawStatRow(float cardX, float cardW, ref float y, string label, string value)
+    {
+        GUI.Label(new Rect(cardX + 12f, y, cardW - 24f, 18f), label, statLabelStyle);
+        GUI.Label(new Rect(cardX + 12f, y, cardW - 24f, 18f), value, statValueStyle);
+        y += 22f;
     }
 
     private void DrawBagPanel(Rect win, Event e, Vector2 mousePos)
     {
         GUI.Box(win, GUIContent.none, panelStyle);
-        GUI.Label(new Rect(win.x, win.y + 10f, win.width, 24f), "РЮКЗАК  [E]", titleStyle);
+        DrawPanelHeader(win, "РЮКЗАК  [E]", "STORAGE // 16 SLOTS");
 
         float gridW = BagColumns * CellSize + (BagColumns - 1) * CellGap;
         float startX = win.x + (win.width - gridW) * 0.5f;
-        float startY = win.y + 46f;
+        float startY = win.y + 66f;
 
         for (int i = 0; i < PlayerInventory.SlotCount; i++)
         {
@@ -191,9 +221,12 @@ public class PlayerInventoryUI : MonoBehaviour
             DrawBagCell(i, cellRect, e, mousePos);
         }
 
-        GUI.Label(new Rect(win.x + 14f, win.y + win.height - 44f, win.width - 28f, 34f),
-            "ЛКМ — перетянуть  |  ПКМ — надеть/исп.\nЗа окно — выбросить", statStyle);
+        float footerY = win.y + win.height - 52f;
+        GUI.DrawTexture(new Rect(win.x + 18f, footerY - 6f, win.width - 36f, 1f), dividerTex);
+        GUI.Label(new Rect(win.x + 18f, footerY, win.width - 36f, 40f),
+            "ЛКМ — перетянуть  •  ПКМ — надеть/исп.\nПеретащить за окно — выбросить", hintStyle);
     }
+
     private void DrawEquipCell(PlayerInventory.EquipSlotType slotType, Rect rect, Event e, Vector2 mousePos)
     {
         int idx = (int)slotType;
@@ -206,23 +239,26 @@ public class PlayerInventoryUI : MonoBehaviour
         bool isBeingDragged = isDragging && dragFromEquip && dragEquipSlot == slotType;
         bool isHovered = rect.Contains(mousePos);
         bool highlightValid = isDragging && GetDraggedSlot().Data is EquipmentItemData dragEq && inv.CanEquipToSlot(dragEq, slotType);
+        bool hasItem = data != null && !isBeingDragged;
 
-        GUIStyle style = blocked2H ? cellBlockedStyle : (highlightValid ? cellValidStyle : (isHovered ? cellHoverStyle : cellStyle));
+        GUIStyle style = blocked2H
+            ? cellBlockedStyle
+            : (highlightValid ? cellValidStyle : (isHovered ? cellHoverStyle : (hasItem ? cellStyle : cellEmptyStyle)));
 
         string contentText = blocked2H
             ? "2Р"
-            : (data == null || isBeingDragged ? GetShortSlotTag(slotType) : data.itemName);
+            : (!hasItem ? GetShortSlotTag(slotType) : data.itemName);
 
         GUI.Box(rect, contentText, style);
 
-        if (data != null && !isBeingDragged && e.type == EventType.Repaint)
+        if (hasItem && e.type == EventType.Repaint)
         {
             DrawItemColorAccent(rect, data.iconColor);
         }
 
         if (isHovered)
         {
-            if (data != null && !isDragging) hoveredData = data;
+            if (hasItem && !isDragging) hoveredData = data;
 
             if (e.type == EventType.MouseDown && data != null)
             {
@@ -251,23 +287,24 @@ public class PlayerInventoryUI : MonoBehaviour
 
         bool isBeingDragged = isDragging && !dragFromEquip && dragBagIndex == index;
         bool isHovered = rect.Contains(mousePos);
-        GUIStyle style = isHovered ? cellHoverStyle : cellStyle;
+        bool hasItem = data != null && !isBeingDragged;
 
-        string label = (data == null || isBeingDragged) ? "" : data.itemName;
+        GUIStyle style = isHovered ? cellHoverStyle : (hasItem ? cellStyle : cellEmptyStyle);
+        string label = hasItem ? data.itemName : "";
         GUI.Box(rect, label, style);
 
-        if (data != null && !isBeingDragged && e.type == EventType.Repaint)
+        if (hasItem && e.type == EventType.Repaint)
         {
             DrawItemColorAccent(rect, data.iconColor);
             if (slot.Count > 1)
             {
-                GUI.Label(new Rect(rect.x, rect.y + rect.height - 18f, rect.width - 5f, 16f), $"x{slot.Count}", badgeStyle);
+                GUI.Label(new Rect(rect.x, rect.y + rect.height - 18f, rect.width - 6f, 16f), $"x{slot.Count}", badgeStyle);
             }
         }
 
         if (isHovered)
         {
-            if (data != null && !isDragging) hoveredData = data;
+            if (hasItem && !isDragging) hoveredData = data;
 
             if (e.type == EventType.MouseDown && data != null)
             {
@@ -303,7 +340,7 @@ public class PlayerInventoryUI : MonoBehaviour
     {
         Color prev = GUI.color;
         GUI.color = color;
-        GUI.DrawTexture(new Rect(cellRect.x + 6f, cellRect.y + 6f, 8f, 8f), Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(cellRect.x + 6f, cellRect.y + 4f, cellRect.width - 12f, 2.5f), Texture2D.whiteTexture);
         GUI.color = prev;
     }
 
@@ -361,25 +398,27 @@ public class PlayerInventoryUI : MonoBehaviour
             DrawItemColorAccent(ghostRect, data.iconColor);
         }
     }
+
     private void DrawTooltip(Vector2 mousePos)
     {
         if (isDragging || hoveredData == null) return;
 
+        string accentHex = ColorUtility.ToHtmlStringRGB(accentColor);
         string stats = "";
         if (hoveredData is EquipmentItemData eq)
         {
-            if (eq.damage > 0f) stats += $"\nУрон: +{eq.damage:0}";
-            if (eq.defense > 0f) stats += $"\nЗащита: +{eq.defense:0}";
-            if (eq.bonusHealth > 0f) stats += $"\nЗдоровье: +{eq.bonusHealth:0}";
-            if (eq.bonusStamina > 0f) stats += $"\nВыносливость: +{eq.bonusStamina:0}";
-            if (eq.isTwoHanded) stats += "\n[Двуручное оружие]";
+            if (eq.damage > 0f) stats += $"\n<color=#{accentHex}>• Урон: +{eq.damage:0}</color>";
+            if (eq.defense > 0f) stats += $"\n<color=#7CC4FA>• Защита: +{eq.defense:0}</color>";
+            if (eq.bonusHealth > 0f) stats += $"\n<color=#5CE092>• Здоровье: +{eq.bonusHealth:0}</color>";
+            if (eq.bonusStamina > 0f) stats += $"\n<color=#F2D16B>• Выносливость: +{eq.bonusStamina:0}</color>";
+            if (eq.isTwoHanded) stats += "\n<color=#A0AAB8>[Двуручное оружие]</color>";
         }
 
-        string text = $"<b>{hoveredData.itemName}</b>{stats}\n<color=#B8C0CC>{hoveredData.description}</color>";
+        string text = $"<b>{hoveredData.itemName}</b>{stats}\n<color=#9AA4B4>{hoveredData.description}</color>";
         GUIContent content = new GUIContent(text);
         Vector2 size = tooltipStyle.CalcSize(content);
-        float w = Mathf.Min(260f, Mathf.Max(160f, size.x + 16f));
-        float h = tooltipStyle.CalcHeight(content, w) + 12f;
+        float w = Mathf.Min(270f, Mathf.Max(170f, size.x + 20f));
+        float h = tooltipStyle.CalcHeight(content, w) + 16f;
 
         Rect tipRect = new Rect(Mathf.Min(mousePos.x + 16f, Screen.width - w - 10f), Mathf.Min(mousePos.y + 16f, Screen.height - h - 10f), w, h);
         GUI.Box(tipRect, content, tooltipStyle);
@@ -409,63 +448,42 @@ public class PlayerInventoryUI : MonoBehaviour
     {
         if (panelStyle != null) return;
 
-        panelTex = MakeRoundedTex(64, 64, 10, new Color(0.08f, 0.09f, 0.12f, 0.96f), new Color(0.24f, 0.28f, 0.36f, 1f));
-        cellTex = MakeRoundedTex(58, 58, 9, new Color(0.14f, 0.16f, 0.20f, 1f), new Color(0.28f, 0.32f, 0.40f, 1f));
-        cellHoverTex = MakeRoundedTex(58, 58, 9, new Color(0.19f, 0.23f, 0.30f, 1f), new Color(0.55f, 0.68f, 0.88f, 1f));
-        cellValidTex = MakeRoundedTex(58, 58, 9, new Color(0.14f, 0.32f, 0.22f, 1f), new Color(0.35f, 0.85f, 0.55f, 1f));
-        cellBlockedTex = MakeRoundedTex(58, 58, 9, new Color(0.20f, 0.12f, 0.13f, 0.85f), new Color(0.45f, 0.22f, 0.24f, 1f));
-        tooltipTex = MakeRoundedTex(48, 48, 8, new Color(0.05f, 0.06f, 0.08f, 0.98f), new Color(0.35f, 0.40f, 0.50f, 1f));
+        Color accentDark = Color.Lerp(accentColor, Color.black, 0.28f);
 
-        RectOffset slice = new RectOffset(12, 12, 12, 12);
+        panelTex = ArrtifactUITheme.MakeGradientRoundedTex(64, 64, 12, ArrtifactUITheme.BgTop, ArrtifactUITheme.BgBottom, ArrtifactUITheme.PanelBorder, 1.5f);
+        cardTex = ArrtifactUITheme.MakeGradientRoundedTex(48, 48, 8, new Color(0.13f, 0.16f, 0.21f, 0.85f), new Color(0.09f, 0.11f, 0.15f, 0.90f), new Color(0.22f, 0.26f, 0.34f, 0.70f), 1.0f);
 
-        panelStyle = new GUIStyle(GUI.skin.box) { normal = { background = panelTex }, border = slice };
-        titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-        subHeaderStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.65f, 0.75f, 0.90f) } };
+        cellEmptyTex = ArrtifactUITheme.MakeGradientRoundedTex(58, 58, 8, new Color(0.11f, 0.13f, 0.17f, 0.90f), new Color(0.08f, 0.10f, 0.13f, 0.92f), new Color(0.20f, 0.24f, 0.31f, 0.75f), 1.1f);
+        cellTex = ArrtifactUITheme.MakeGradientRoundedTex(58, 58, 8, ArrtifactUITheme.SurfaceTop, ArrtifactUITheme.SurfaceBottom, ArrtifactUITheme.SurfaceBorder, 1.25f);
+        cellHoverTex = ArrtifactUITheme.MakeGradientRoundedTex(58, 58, 8, ArrtifactUITheme.HoverTop, ArrtifactUITheme.HoverBottom, accentColor, 1.5f);
+        cellValidTex = ArrtifactUITheme.MakeGradientRoundedTex(58, 58, 8, new Color(0.14f, 0.30f, 0.22f, 0.98f), new Color(0.09f, 0.20f, 0.15f, 0.98f), new Color(0.32f, 0.84f, 0.54f, 1f), 1.5f);
+        cellBlockedTex = ArrtifactUITheme.MakeGradientRoundedTex(58, 58, 8, new Color(0.22f, 0.12f, 0.14f, 0.85f), new Color(0.14f, 0.08f, 0.09f, 0.85f), new Color(0.50f, 0.22f, 0.25f, 0.85f), 1.1f);
+        tooltipTex = ArrtifactUITheme.MakeGradientRoundedTex(48, 48, 8, new Color(0.08f, 0.10f, 0.13f, 0.98f), new Color(0.04f, 0.05f, 0.07f, 0.99f), accentColor, 1.2f);
 
-        cellStyle = new GUIStyle(GUI.skin.box) { fontSize = 10, alignment = TextAnchor.MiddleCenter, wordWrap = true, padding = new RectOffset(4, 4, 4, 4), border = slice, normal = { background = cellTex, textColor = new Color(0.82f, 0.85f, 0.90f) } };
+        accentBarTex = ArrtifactUITheme.MakeGradientRoundedTex(8, 32, 2, accentColor, accentDark, accentColor, 0f);
+        dividerTex = ArrtifactUITheme.MakeSolidTex(new Color(0.26f, 0.30f, 0.38f, 0.55f));
+
+        RectOffset slice12 = new(12, 12, 12, 12);
+        RectOffset slice8 = new(8, 8, 8, 8);
+
+        panelStyle = new GUIStyle(GUI.skin.box) { font = customFont, normal = { background = panelTex }, border = slice12 };
+        cardStyle = new GUIStyle(GUI.skin.box) { font = customFont, normal = { background = cardTex }, border = slice8 };
+
+        titleStyle = new GUIStyle(GUI.skin.label) { font = customFont, fontSize = 15, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, normal = { textColor = ArrtifactUITheme.TextPrimary } };
+        subtitleStyle = new GUIStyle(GUI.skin.label) { font = customFont, fontSize = 9, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, normal = { textColor = accentColor } };
+        subHeaderStyle = new GUIStyle(GUI.skin.label) { font = customFont, fontSize = 10, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = ArrtifactUITheme.TextSecondary } };
+
+        cellEmptyStyle = new GUIStyle(GUI.skin.box) { font = customFont, fontSize = 10, alignment = TextAnchor.MiddleCenter, wordWrap = true, padding = new RectOffset(4, 4, 4, 4), border = slice8, normal = { background = cellEmptyTex, textColor = ArrtifactUITheme.TextMuted } };
+        cellStyle = new GUIStyle(cellEmptyStyle) { fontStyle = FontStyle.Bold, normal = { background = cellTex, textColor = ArrtifactUITheme.TextPrimary } };
         cellHoverStyle = new GUIStyle(cellStyle) { normal = { background = cellHoverTex, textColor = Color.white } };
-        cellValidStyle = new GUIStyle(cellStyle) { fontStyle = FontStyle.Bold, normal = { background = cellValidTex, textColor = Color.white } };
-        cellBlockedStyle = new GUIStyle(cellStyle) { normal = { background = cellBlockedTex, textColor = new Color(0.75f, 0.45f, 0.45f) } };
+        cellValidStyle = new GUIStyle(cellStyle) { normal = { background = cellValidTex, textColor = Color.white } };
+        cellBlockedStyle = new GUIStyle(cellEmptyStyle) { normal = { background = cellBlockedTex, textColor = ArrtifactUITheme.TextDanger } };
 
-        badgeStyle = new GUIStyle(GUI.skin.label) { fontSize = 10, fontStyle = FontStyle.Bold, alignment = TextAnchor.LowerRight, normal = { textColor = Color.white } };
-        tooltipStyle = new GUIStyle(GUI.skin.box) { fontSize = 11, richText = true, wordWrap = true, alignment = TextAnchor.UpperLeft, padding = new RectOffset(8, 8, 6, 6), border = slice, normal = { background = tooltipTex, textColor = Color.white } };
-        statStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.76f, 0.80f, 0.86f) } };
-    }
+        badgeStyle = new GUIStyle(GUI.skin.label) { font = customFont, fontSize = 10, fontStyle = FontStyle.Bold, alignment = TextAnchor.LowerRight, normal = { textColor = accentColor } };
+        tooltipStyle = new GUIStyle(GUI.skin.box) { font = customFont, fontSize = 11, richText = true, wordWrap = true, alignment = TextAnchor.UpperLeft, padding = new RectOffset(10, 10, 8, 8), border = slice8, normal = { background = tooltipTex, textColor = ArrtifactUITheme.TextPrimary } };
 
-    private static Texture2D MakeRoundedTex(int width, int height, int radius, Color fill, Color border)
-    {
-        Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, false);
-        tex.wrapMode = TextureWrapMode.Clamp;
-
-        float borderThickness = 1.5f;
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                float dist = DistanceToRoundedBox(x + 0.5f, y + 0.5f, width, height, radius);
-                if (dist > 0.5f)
-                {
-                    tex.SetPixel(x, y, Color.clear);
-                }
-                else if (dist > -borderThickness)
-                {
-                    float alpha = Mathf.Clamp01(0.5f - dist);
-                    tex.SetPixel(x, y, new Color(border.r, border.g, border.b, border.a * alpha));
-                }
-                else
-                {
-                    tex.SetPixel(x, y, fill);
-                }
-            }
-        }
-        tex.Apply();
-        return tex;
-    }
-
-    private static float DistanceToRoundedBox(float px, float py, float w, float h, float r)
-    {
-        float cx = Mathf.Clamp(px, r, w - r);
-        float cy = Mathf.Clamp(py, r, h - r);
-        return Vector2.Distance(new Vector2(px, py), new Vector2(cx, cy)) - r;
+        statLabelStyle = new GUIStyle(GUI.skin.label) { font = customFont, fontSize = 11, alignment = TextAnchor.MiddleLeft, normal = { textColor = ArrtifactUITheme.TextSecondary } };
+        statValueStyle = new GUIStyle(GUI.skin.label) { font = customFont, fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight, normal = { textColor = ArrtifactUITheme.TextPrimary } };
+        hintStyle = new GUIStyle(GUI.skin.label) { font = customFont, fontSize = 10, alignment = TextAnchor.MiddleCenter, normal = { textColor = ArrtifactUITheme.TextMuted } };
     }
 }
